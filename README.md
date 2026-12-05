@@ -98,6 +98,61 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（183 �
 
 ---
 
+## 移植适配其他机型与系统版本
+
+本工程把所有依赖特定机型/ROM 的校验值和偏移量集中在少数几个位置，移植难度按改动范围分为三档：
+
+### 场景一：同一机型系统 OTA 小更新（PJZ110 / ColorOS 17）
+
+若仅升级了系统小版本（指纹变化，杜比库本身不变）：
+
+1. **检查 3 个原厂配置文件是否变动**：
+   - `/system_ext/etc/vintf/manifest.xml`
+   - `/vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml`
+   - `/odm/etc/audio_effects_config.xml`
+   - 若 SHA-256 变化，需基于新系统原文件重新合入杜比声明，并更新 `build.py` 的 `STOCK` 校验表。
+2. **检查两个系统播放器库是否变动**：
+   - 从新系统提取 `/system_ext/lib64/liboplusmediaplayerservice.so` 与 `/system/lib64/libmediaplayerservice.so` 放入 `stock/`。
+   - 若 SHA-256 变化，用 `llvm-objdump` 重新定位 `build.py` 中的 `PLAYER_FIX`（2 处 `cbz` 跳转）以及 `NUPLAYER_AT`（同步 `patch/nuplayer.ld`）和 `NUPLAYER_CALL`（`ldrb w8, [x27, #0x241]`），更新 `PLAYER_SHA` / `NUPLAYER_SHA`。
+   - 注：若暂未适配这两个库，模块安装与开机时会自动跳过系统播放器补丁，不影响杜比音效与 AC-4 7.1.4 解码。
+3. **重编并重刷**：运行 `python3 build.py` 与 `bash tests/simulate.sh` 验证通过后重刷即可（`early.sh` 依赖 `customize.sh` 写入的 `WANT_FINGERPRINT`）。
+
+### 场景二：移植到其他一加 / ColorOS 机型（复用同一套杜比库）
+
+在场景一基础上，还需核对以下位置：
+
+1. **机型与安卓版本白名单**：
+   - `module/customize.sh`：修改 `ro.product.model`（当前 `PJZ110`）与 `ro.build.version.sdk`（当前 `37`）；`module/early/early.sh` 会自动读取安装时写入的 `build.conf`，无需硬编码。
+   - `module/common.sh`：如目标系统使用不同的元模块或 `NoMount` 版本，按需调整 `NM_DIR` / `NM_MIN` 与 `BASE_DESC`。
+2. **目录冲突与配置路径**：
+   - 核对目标机型 `/system_ext/lib64/` 下是否存在与本模块同名的杜比/Codec2 库（`customize.sh` 检测到同名文件会拒绝安装）。
+   - 核对 `/odm/etc/dolby/dax-default.xml` 是否存在，否则需调整 `build.py` 中 `TEXT_FIX` 的配置路径。
+3. **空间音频与音频状态日志格式**：
+   - `module/spat.sh` 通过监听 `audioserver` 的 Spatializer 日志维护 `debug.mio.dolby.spat`（`0/1/2/3`）；若目标系统的 Spatializer 日志格式不同，需同步调整 `spat.sh` 的匹配规则。
+   - `app/helper/audioinfo.c` 与 `app/src/org/lunaris/dolby/info/` 解析 `dumpsys media.audio_flinger` / 蓝牙状态，不同 Android 大版本下如格式变动可跑 `python3 tests/test_audioinfo.py` 与 `python3 tests/run_java.py` 回归测试。
+
+### 场景三：将 AC-4 7.1.4 / 音效补丁移植到其他版本的杜比闭源库
+
+如果目标机型/ROM 使用**不同版本**的 `libcodec2_soft_ac4dec_dolby.so`、`libswdapaidl.so` 或 `libdmshal_dolby.so`，请按以下清单重新定位：
+
+1. **先验证核心是否支持对象输出**：
+   - 使用 `tests/ac4core/` 直接在目标机 `/data/local/tmp` 调用目标 `libcodec2_soft_ac4dec_dolby.so`，测试 `max=0x2fff, endp=0x2f00, q8=0` 是否能正常解出多路对象与每帧 OAMD（2360 字节左右）。
+   - **关键约束**：杜比 AC-4 解码核心受自校验/签名保护，**切勿修改核心代码段或 `.rodata`**，所有补丁必须只落在非核心包装层（`ac4dec_wrapper_*`、`Ac4DecClient`、`C2SoftAc4Dec`）及 `.text` 末尾空闲区。
+2. **重定位 `libcodec2_soft_ac4dec_dolby.so`（`patch/hook_ac4.*` & `build.py`）**：
+   - 确认 `.text` 末尾有足够空闲字节（当前 `hook_ac4.bin` 占 6,132 字节），同步修改 `patch/hook_ac4.ld` 起始地址与 `build.py` 的 `AC4_HOOK_AT`。
+   - 更新 `patch/hook_ac4.ld` 中的 10 个外部符号地址（`sys_prop_get`、`log_print`、`orig_query_mem`、`orig_decode`、`orig_get_oamd`、`orig_processac4output`、`client_open`、`client_close`、`memcpy`、`memset`）。
+   - 更新 `build.py` 的 `AC4_MC`（8 处入口表跳转）、`AC4_ROOM`（64 KB 输出缓冲余量放大到 53,521 字节）、`AC4_CLIENT_FIX`（声道指针表扩容到 128 字节及 `processac4output` 栈帧偏移）以及 `AC4DEC_FIX`（如目标库也存在与 E-AC-3 同名符号冲突）。
+   - 核对 `patch/hook_ac4.c` 顶部的结构体偏移宏（`C2_EXT`、`C2_CLIENT`、`C2_EXEC`、`EXEC_WRAP`、`BASE_FRAMER`、`BASE_ENDP`、`BASE_CH`、`EXT_CH`、`EXT_OUTCFG`、`EXT_STATE`、`CL_CHANGED`/`CL_SKIP`/`CL_FADE`）。
+3. **重定位 `libswdapaidl.so` / `libdmshal_dolby.so`**：
+   - 同步更新 `patch/hook.ld`、`patch/hook_dms.ld` 与 `patch/patch_libs.py` 中的代码段空白位置、虚表槽位和原函数地址。
+4. **移植后必跑验证**：
+   - `bash patch/build_hook.sh`：确认每个 `.elf` 满足 `R_AARCH64 == 0`、无 `.data`/`.bss`/`.got`、体积未越界。
+   - `python3 patch/run_hook_ac4.py`：在电脑上逐条仿真执行新库的补丁机器码，确保 `失败 0` 且 `没跑到的 []`。
+   - `bash tests/simulate.sh`：验证完整打包、校验表与开机保护逻辑。
+   - 真机播放全景声 AC-4 后，检查 `dumpsys media.audio_flinger` 中 `SPATIALIZER` 线程的声道掩码为 `0002D63F`（7.1.4 12 声道）且 `Underruns = 0`，并在模块“操作”日志中确认服务稳定。
+
+---
+
 ## 致谢
 
 - 科比：原「一加13官方c17103杜比全景+解码器」KSU 模块
