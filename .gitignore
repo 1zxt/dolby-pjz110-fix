@@ -1,0 +1,32 @@
+# Private APK signing keystore (NEVER commit)
+app/sign/
+
+# Proprietary upstream archive, stock system libs, built zips & repacked APK
+*.zip
+stock/
+dist/
+app/out/LunarisDolby.apk
+app/out/audioinfo
+app/out/quiet.dex
+app/build/
+
+# Patch build intermediates & patched proprietary .so copies
+patch/out/*.o
+patch/out/*.elf
+patch/out/*.so
+patch/out/rel_*.txt
+
+# Local on-device test tool outputs
+tests/ac4core/out/
+tests/probe/out/
+
+# Local reference repos, archives & CoolApk post drafts
+hardware_dolby_OP13/
+各路杜比模块/
+酷安发布-*.txt
+
+# Python & OS clutter
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

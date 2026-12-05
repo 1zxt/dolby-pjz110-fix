@@ -1,0 +1,104 @@
+# 杜比全景+解码器（PJZ110 / NoMount 版）
+
+[![CI](https://github.com/Andrea-lyz/dolby-pjz110-fix/actions/workflows/ci.yml/badge.svg)](https://github.com/Andrea-lyz/dolby-pjz110-fix/actions/workflows/ci.yml)
+[![Release](https://github.com/Andrea-lyz/dolby-pjz110-fix/actions/workflows/release.yml/badge.svg)](https://github.com/Andrea-lyz/dolby-pjz110-fix/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+面向 **一加 13（PJZ110）· Android 17（ColorOS 17）· KernelSU + NoMount** 的杜比全景声模块修复、二进制补丁与构建源码。
+
+当前版本：`1.1.0`（`versionCode 122`）。原模块作者：科比；修复与增强：Andrea-lyz。
+
+> **免责声明与版权说明**：本仓库仅开源原创的补丁代码、脚本、测试工具与文档，**不包含**任何第三方杜比闭源库、OEM 系统库、原模块安装包或签名私钥。
+
+---
+
+## 主要修改与技术亮点
+
+1. **AC-4 真 7.1.4（12 声道）全景声对象实时渲染**（`patch/hook_ac4.c`）
+   - 杜比移动端 AC-4 解码核心自带的声道混音最高只到 5.1，但对象输出模式（`max=0x2fff, endp=0x2f00`）可完整解出全部 20 个动态对象 + LFE 与每帧 OAMD 三维坐标元数据。
+   - **不修改杜比解码核心本身**：仅在包装层 `.text` 末尾空白（`0x2e25c0..0x2e4000`，占用 6,132 / 6,720 字节，零重定位、零 `.data`/`.bss`）嵌入纯整数 Q14 OAMD 解析器 + Dolby 房间盒恒功率 7.1.4 渲染器（支持床声道、三维坐标与高度、5/7 点恒功率声场扩散、样本级渐变与软限幅），输出 7.1.4（`0x2d63f`）给手机空间音频做头部追踪。
+   - 播放中切换耳机/扬声器自动在 7.1.4 与双声道间热切换；支持 `debug.mio.dolby.ac4mc` 动态控制（开机由 `config.conf` 的 `AC4_MC` 控制）。
+2. **修复 AC-4 解码服务随机崩溃**（`build.py` / `AC4DEC_FIX`）
+   - 修复 `libcodec2_soft_ac4dec_dolby.so` 误调 E-AC-3 同名符号 `initexecparams` / `displaybanner` 导致越界写坏内存的问题。
+3. **配合系统空间音频与 AC-3 / E-AC-3 支持**（`patch/nuplayer.S`、`patch/hook_dms.c`、`patch/hook.c`、`module/player.sh`、`module/spat.sh`）
+   - 耳机空间音频开启时，多声道 E-AC-3 以 12 声道输出给 Spatializer；空间音频正在处理时解码器自动停用自身虚拟环绕，避免双重环绕。
+   - 蓝牙设备切换时同步通知杜比音效核心与解码器。
+4. **NoMount 零新建目录与开机保护体系**（`module/`）
+   - 早期分步校验 + 启动前切换 NoMount 规则，开机后无残留挂载；开机失败或系统更新自动停用。
+   - 不新建 `/system_ext/lib64/dolbyaidl`、`/vendor/etc/dolby`、`/system_ext/priv-app/LunarisDolby` 等目录，避免上级目录链接数异常。
+   - 崩溃自动存档（`crash.sh`、`codeclog.sh`）。
+5. **杜比 App 修复与实时音频信息通知**（`app/src/`、`app/helper/audioinfo.c`）
+   - 修复切场景与“按设备记忆音效”把未修改项覆盖为“关”、破坏场景出厂调音的问题。
+   - 新增“通知显示音频信息”（蓝牙编码、解码器、声道、位深、采样率、空间音频/杜比状态）。
+
+完整技术演进与真机测试记录见 [CHANGELOG.md](CHANGELOG.md)。
+
+---
+
+## 目录结构
+
+| 目录 / 文件 | 说明 |
+|---|---|
+| `patch/` | ARM64 独立 C/汇编补丁（`hook.c`、`hook_dms.c`、`hook_ac4.c`、`nuplayer.S`）、链接脚本、ELF 补丁器（`patch_libs.py`）、AArch64 指令级解释器（`a64sim.py`）及单测（`run_hook_*.py`、`test_hook*.c`） |
+| `module/` | KernelSU / NoMount 模块脚本、开机保护、空间音频监控、日志存档与 `config.conf` |
+| `app/` | 杜比 App 增量 Java 修复源码（`app/src`、`app/stubs`）与原生状态查询小程序（`app/helper/audioinfo.c`） |
+| `tests/` | 完整模拟刷机/开机测试（`simulate.sh`）、Java 单测（`run_java.py`）、`audioinfo` 单测（`test_audioinfo.py`）、真机解码探测工具（`probe/`、`ac4core/`） |
+| `build.py` / `build_app.py` | 模块与 App 增量打包脚本 |
+| `.github/workflows/` | GitHub Actions 持续集成（`ci.yml`）与自动发布（`release.yml`） |
+
+---
+
+## 本地构建与测试
+
+### 1. 仅编译与测试开源部分（无需闭源二进制）
+
+```bash
+# 编译 ARM64 补丁代码（需 Android NDK 29，可设置 NDK_BIN 或 ANDROID_NDK_HOME）
+bash patch/build_hook.sh
+
+# 运行 C 宿主单测与 audioinfo 单测
+gcc -O2 -o /tmp/test_hook patch/test_hook.c && /tmp/test_hook
+gcc -O2 -o /tmp/test_hook_dms patch/test_hook_dms.c && /tmp/test_hook_dms
+python3 tests/test_audioinfo.py app/helper/audioinfo.c
+
+# 运行 Java 单测（需 JDK 21、Android SDK、kotlin-stdlib）
+python3 tests/run_java.py
+```
+
+### 2. 生成完整可刷入的 KernelSU 模块包
+
+需自行准备以下外部文件并放在对应位置（`build.py` 会严格校验 SHA-256）：
+
+| 路径 | 说明 | SHA-256 |
+|---|---|---|
+| `一加13官方c17103杜比全景+解码器_KSU_1.zip` | 科比原模块安装包 | `6a3af66bb7e6a013d1feb50f9495186587e403e641ee98c4b7daa06c6b6eb86d` |
+| `stock/liboplusmediaplayerservice.so` | PJZ110 原系统 `/system_ext/lib64` 库（仅校验，不进包） | `a5ecaec1d3215f08ed62989806ba81c3562b504f6b359fb8d82ee31a0f67ac1c` |
+| `stock/libmediaplayerservice.so` | PJZ110 原系统 `/system/lib64` 库（仅校验，不进包） | `d451f3702175cbc4ca218b00e54042cedbacaf7860437900fbc2ca7659d3bcc0` |
+
+```bash
+python3 build_app.py          # 生成 app/out/（首次会生成本地签名或使用 KEYSTORE_PATH）
+python3 build.py              # 生成 dist/dolby_pjz110_fix-1.1.0.zip
+python3 patch/run_hook_ac4.py # AC-4 补丁逐条指令仿真（1524 项，100% 指令覆盖）
+bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（183 项）
+```
+
+---
+
+## 使用 GitHub Actions 自动发布 Release
+
+推送 `v*` 标签（如 `git tag v1.1.0 && git push origin v1.1.0`）或在 Actions 页面手动触发 **Release** 即可自动创建 GitHub Release 并附带 `CHANGELOG.md` 对应章节和 `SHA256SUMS.txt`：
+
+- **默认模式（不配 Secrets）**：自动验证全部开源补丁与单测，并发布 `dolby-pjz110-fix-patches-<tag>.tar.gz`；完整模块包可手动附到 Release 页面。
+- **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置以下私有下载源与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,524 + 183 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
+  - `ORIG_ZIP_URL`：原模块 zip 下载链接
+  - `STOCK_PLAYER_URL`：`liboplusmediaplayerservice.so` 下载链接
+  - `STOCK_NUPLAYER_URL`：`libmediaplayerservice.so` 下载链接
+  - `ASSETS_AUTH_HEADER`（可选）：访问私有存储时的 HTTP Header（如 `Authorization: Bearer ...`）
+  - `APK_KEYSTORE_B64`（可选，或使用 `PATCHED_APK_URL`）：`base64` 编码的 PKCS12 签名密钥库，可配合 `APK_KEYSTORE_PASS` / `APK_KEY_ALIAS`
+
+---
+
+## 致谢
+
+- 科比：原「一加13官方c17103杜比全景+解码器」KSU 模块
+- [hardware_dolby_OP13](https://github.com/Andrea-lyz/hardware_dolby_OP13) / LunarisDolby 上游参考

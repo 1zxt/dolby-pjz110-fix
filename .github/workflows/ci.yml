@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  patches-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Check module line endings and shell syntax
+        run: |
+          if grep -rn $'\r' module/; then
+            echo "Found CRLF in module/ (build.py requires LF only)"
+            exit 1
+          fi
+          for f in module/*.sh module/early/*.sh patch/*.sh tests/ac4core/build.sh; do
+            bash -n "$f"
+          done
+
+      - name: Install Android NDK 29 & SDK Platform
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;29.0.14206865" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" > /dev/null
+          NDK_BIN="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          echo "NDK_BIN=$NDK_BIN" >> "$GITHUB_ENV"
+          echo "ANDROID_JAR=$ANDROID_HOME/platforms/android-36/android.jar" >> "$GITHUB_ENV"
+          echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_ENV"
+
+      - name: Build ARM64 binary patches & verify constraints
+        run: |
+          bash patch/build_hook.sh
+          for h in hook hook_dms hook_ac4; do
+            rel=$("$NDK_BIN/llvm-readelf" -r "patch/out/$h.elf" | grep -c R_AARCH64 || true)
+            echo "$h relocations: $rel"
+            test "$rel" -eq 0
+          done
+          sz=$(stat -c '%s' patch/out/hook_ac4.bin)
+          echo "hook_ac4.bin size: $sz / 6720 bytes"
+          test "$sz" -le 6720
+
+      - name: Cross-compile native helper & ac4core test tool
+        run: |
+          mkdir -p app/out
+          "$NDK_BIN/clang" --target=aarch64-linux-android35 -O2 -Wall -Wextra -Werror \
+            -fPIE -pie -fstack-protector-strong -Wl,--build-id=none -s \
+            -o app/out/audioinfo app/helper/audioinfo.c
+          bash tests/ac4core/build.sh
+
+      - name: Run host C & helper unit tests
+        run: |
+          gcc -O2 -o /tmp/test_hook patch/test_hook.c
+          /tmp/test_hook | tee /tmp/test_hook.log
+          grep -qx "合计：失败 0" /tmp/test_hook.log
+
+          gcc -O2 -o /tmp/test_hook_dms patch/test_hook_dms.c
+          /tmp/test_hook_dms | tee /tmp/test_hook_dms.log
+          grep -qx "合计：失败 0" /tmp/test_hook_dms.log
+
+          python3 tests/test_audioinfo.py app/helper/audioinfo.c
+
+      - name: Run Java unit tests
+        run: |
+          curl -fsSL -o /tmp/kotlin-stdlib.jar \
+            https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.3.0/kotlin-stdlib-2.3.0.jar
+          KOTLIN_STDLIB=/tmp/kotlin-stdlib.jar python3 tests/run_java.py

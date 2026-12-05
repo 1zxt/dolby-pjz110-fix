@@ -1,0 +1,113 @@
+service mio-dolby-hidl /vendor/bin/hw/vendor.dolby.hardware.dms@2.0-service
+    class late_start
+    user media
+    group audio media
+    disabled
+    restart_period 10
+
+service mio-dolby-dms /system_ext/bin/hw/vendor.dolby.dms.service
+    class late_start
+    user media
+    group audio media
+    disabled
+    restart_period 10
+
+service mio-dolby-codec /system_ext/bin/hw/dolbycodecservice
+    class late_start
+    user mediacodec
+    group audio camera mediadrm drmrpc system
+    capabilities SYS_NICE
+    disabled
+    interface aidl android.hardware.media.c2.IComponentStore/default9
+    ioprio rt 4
+    restart_period 3
+
+service mio-dolby-early /system/bin/sh @PREINIT@/early.sh
+    user root
+    group root
+    seclabel u:r:ksu:s0
+    disabled
+    oneshot
+    timeout_period 8
+
+service mio-dolby-gate /system/bin/sh @PREINIT@/gate.sh
+    user root
+    group root
+    seclabel u:r:ksu:s0
+    disabled
+    oneshot
+    timeout_period 20
+
+on early-init
+    exec_start mio-dolby-early
+
+on early-boot
+    exec_start mio-dolby-gate
+    start mio-dolby-hidl
+    start mio-dolby-dms
+    start mio-dolby-codec
+
+service mio-dolby-log /system/bin/sh /data/adb/modules/dolby_pjz110_fix/codeclog.sh
+    user root
+    group root
+    seclabel u:r:ksu:s0
+    disabled
+    oneshot
+
+service mio-dolby-crash /system/bin/sh /data/adb/modules/dolby_pjz110_fix/crash.sh
+    user root
+    group root
+    seclabel u:r:ksu:s0
+    disabled
+    oneshot
+    timeout_period 60
+
+on property:init.svc.mio-dolby-codec=running
+    start mio-dolby-log
+
+on property:init.svc.mio-dolby-codec=restarting
+    stop mio-dolby-log
+    start mio-dolby-crash
+
+on property:init.svc.mio-dolby-hidl=restarting
+    start mio-dolby-crash
+
+on property:init.svc.mio-dolby-dms=restarting
+    start mio-dolby-crash
+
+on property:init.svc.media=restarting
+    start mio-dolby-crash
+
+on property:init.svc.audioserver=restarting
+    start mio-dolby-crash
+
+on property:init.svc.vendor.audio-hal-aidl=restarting
+    start mio-dolby-crash
+
+service mio-dolby-spat /system/bin/sh /data/adb/modules/dolby_pjz110_fix/spat.sh
+    user root
+    group root
+    seclabel u:r:ksu:s0
+    disabled
+    oneshot
+
+on property:init.svc.vendor.audio-hal-aidl=running
+    restart mio-dolby-spat
+
+service mio-dolby-info /system/bin/sh /data/adb/modules/dolby_pjz110_fix/audioinfo.sh
+    user root
+    group root
+    seclabel u:r:ksu:s0
+    disabled
+    oneshot
+
+service mio-dolby-player /system/bin/sh /data/adb/modules/dolby_pjz110_fix/player.sh
+    user root
+    group root
+    seclabel u:r:ksu:s0
+    disabled
+    oneshot
+    timeout_period 60
+
+on property:init.svc.media=running
+    start mio-dolby-player
