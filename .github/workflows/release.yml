@@ -83,26 +83,22 @@ jobs:
           curl -fsSL -o /tmp/kotlin-stdlib.jar \
             https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.3.0/kotlin-stdlib-2.3.0.jar
           KOTLIN_STDLIB=/tmp/kotlin-stdlib.jar python3 tests/run_java.py
-
-      - name: Build full KSU module zip (Custom for PKR110)
+       - name: Build full KSU module zip (Custom for PKR110)   
   id: fullbuild
   run: |
     mkdir -p release_assets stock app/out app/sign
     
-    # 1. 下载你一加13的底包和底层库 (请把下面三行引号里的链接换成你刚才复制的链接)
     echo "Downloading your custom base files..."
     curl -fsSL -o "一加Ace5Pro官方杜比全景+解码器_KSU.zip" "https://release-assets.githubusercontent.com/github-production-release-asset/1484970762/f8a5b0b8-db46-4882-b631-fa15eb0899e2?sp=r&sv=2018-11-09&sr=b&spr=https&se=2026-12-05T19%3A52%3A11Z&rscd=attachment%3B+filename%3DAce5Pro.%2B._KSU.zip&rsct=application%2Foctet-stream&skoid=96c2d410-5711-43a1-aedd-ab1947aa7ab0&sktid=398a6654-997b-47e9-b12b-9515b896b4de&skt=2026-12-05T18%3A52%3A09Z&ske=2026-12-05T19%3A52%3A11Z&sks=b&skv=2018-11-09&sig=XfDT8w3EZm%2BAwh97o56Wo3PgFcs9j9L96SYi%2BRr0RAs%3D&jwt=eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJnaXRodWIuY29tIiwiYXVkIjoicmVsZWFzZS1hc3NldHMuZ2l0aHVidXNlcmNvbnRlbnQuY29tIiwia2V5Ijoia2V5MSIsImV4cCI6MTc5NjQ5OTYxNSwibmJmIjoxNzk2NDk3ODE1LCJwYXRoIjoicmVsZWFzZWFzc2V0cHJvZHVjdGlvbi5ibG9iLmNvcmUud2luZG93cy5uZXQifQ.S6BQ38O92XHi2FtGYN7k8rh2EdxGD_vNaN1VOIHmCOM&response-content-disposition=attachment%3B%20filename%3DAce5Pro.%2B._KSU.zip&response-content-type=application%2Foctet-stream"
     curl -fsSL -o "stock/liboplusmediaplayerservice.so" "https://release-assets.githubusercontent.com/github-production-release-asset/1484970762/b1953baf-caf9-4380-a510-00b144a3b4a7?sp=r&sv=2018-11-09&sr=b&spr=https&se=2026-12-05T20%3A09%3A32Z&rscd=attachment%3B+filename%3Dliboplusmediaplayerservice.so&rsct=application%2Foctet-stream&skoid=96c2d410-5711-43a1-aedd-ab1947aa7ab0&sktid=398a6654-997b-47e9-b12b-9515b896b4de&skt=2026-12-05T19%3A08%3A59Z&ske=2026-12-05T20%3A09%3A32Z&sks=b&skv=2018-11-09&sig=Kbep0ygdabd4XYzn4aocHfC991yps8CR7Eni%2FKV43KA%3D&jwt=eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJnaXRodWIuY29tIiwiYXVkIjoicmVsZWFzZS1hc3NldHMuZ2l0aHVidXNlcmNvbnRlbnQuY29tIiwia2V5Ijoia2V5MSIsImV4cCI6MTc5NjQ5ODEyNSwibmJmIjoxNzk2NDk3ODI1LCJwYXRoIjoicmVsZWFzZWFzc2V0cHJvZHVjdGlvbi5ibG9iLmNvcmUud2luZG93cy5uZXQifQ.b-F1k6BrMM7OQRSmNkeOvbfaZiqTLRD9kp8Wo_bquTc&response-content-disposition=attachment%3B%20filename%3Dliboplusmediaplayerservice.so&response-content-type=application%2Foctet-stream"
-    curl -fsSL -o "stock/libmediaplayerservice.so" "https://release-assets.githubusercontent.com/github-production-release-asset/1484970762/e5b0418c-36cb-4df4-87d3-277c5a09c47a?sp=r&sv=2018-11-09&sr=b&spr=https&se=2026-12-05T20%3A06%3A02Z&rscd=attachment%3B+filename%3Dlibmediaplayerservice.so&rsct=application%2Foctet-stream&skoid=96c2d410-5711-43a1-aedd-ab1947aa7ab0&sktid=398a6654-997b-47e9-b12b-9515b896b4de&skt=2026-12-05T19%3A05%3A35Z&ske=2026-12-05T20%3A06%3A02Z&sks=b&skv=2018-11-09&sig=qFgaPry8BuNUdPNw%2FPENs5Fxiij2UhwDOktsyHsSKvg%3D&jwt=eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJnaXRodWIuY29tIiwiYXVkIjoicmVsZWFzZS1hc3NldHMuZ2l0aHVidXNlcmNvbnRlbnQuY29tIiwia2V5Ijoia2V5MSIsImV4cCI6MTc5NjQ5ODEyMiwibmJmIjoxNzk2NDk3ODIyLCJwYXRoIjoicmVsZWFzZWFzc2V0cHJvZHVjdGlvbi5ibG9iLmNvcmUud2luZG93cy5uZXQifQ.Ypf6KDaJ57O7Xh4w9LGGrZZg21ioZtY8SIixc4OJqx0&response-content-disposition=attachment%3B%20filename%3Dlibmediaplayerservice.so&response-content-type=application%2Foctet-stream"
+    curl -fsSL -o "stock/libmediaplayerservice.so" "https://release-assets.githubusercontent.com/github-production-release-asset/1484970762/e5b0418c-36cb-4df4-87d3-277c5a09c47a?sp=r&sv=2018-11-09&sr=b&spr=https&se=2026-12-05T20%3A06%3A02Z&rscd=attachment%3B+filename%3Dlibmediaplayerservice.so&rsct=application%2Foctet-stream&skoid=96c2d410-5711-43a1-aedd-ab1947aa7ab0&sktid=398a6654-997b-47e9-b12b-9515b896b4de&skt=2026-12-05T19%3A05%3A35Z&ske=2026-12-05T20%3A06%3A02Z&sks=b&skv=2018-11-09&sig=qFgaPry8BuNUdPNw%2FPENs5Fxiij2UhwDOktsyHsSKvg%3D&jwt=eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJnaXRodWIuY29tIiwiYXVkIjoicmVsZWFzZS1hc3NldHMuZ2l0aHVidXNlcmNvbnRlbnQuY29tIiwia2V5Ijoia2V5MSIsImV4cCI6MTc5NjQ5ODEyMiwibmJmIjoxNzk2NDk3ODIyLCJwYXRoIjoicmVsZWFzZWFzc2V0cHJvZHVjdGlvbi5ibG9iLmNvcmUud2luZG93cy5uZXQifQ.Ypf6KDaJ57O7Xh4w9LGGrZZg21ioZtY8SIixc4OJqx0&response-content-disposition=attachment%3B%20filename%3Dlibmediaplayerservice.so&response-content-type=application%2Foctet-stream" 
     
-    # 2. 云端自动反编译并重新编译 App
     if [ ! -f app/out/LunarisDolby.apk ]; then
       echo "Downloading jadx to patch APK..."
       curl -fsSL -o /tmp/jadx.zip https://github.com/skylot/jadx/releases/download/v1.5.6/jadx-1.5.6.zip
       unzip -q /tmp/jadx.zip -d /tmp/jadx
       JADX_JAR=$(ls /tmp/jadx/lib/jadx-*-all.jar | head -n 1)
       
-      # 运行原版编译脚本 (云端有完整的 Android SDK，不会报错了)
       KEYSTORE_PASS="dolby_pkr110" \
       KEY_ALIAS="dolby" \
       JADX_JAR="$JADX_JAR" \
@@ -110,16 +106,13 @@ jobs:
         python3 build_app.py
     fi
     
-    # 3. 打包 KSU 模块
     python3 build.py
     ZIP=$(ls -t dist/*.zip | head -n 1)
     
-    # 4. 验证模块
     PYTHONIOENCODING=utf-8 python3 patch/run_hook_ac4.py "$ZIP" | tee /tmp/ac4_sim.log
     tail -n 1 /tmp/ac4_sim.log | grep -q "失败 0 ；.*没跑到的 \[\]"
     bash tests/simulate.sh
     
-    # 5. 复制到发布目录
     cp "$ZIP" release_assets/
     echo "full_zip=true" >> "$GITHUB_OUTPUT"
             REPO="${ASSETS_REPO:-${GITHUB_REPOSITORY}-assets}"
