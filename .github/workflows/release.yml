@@ -1,0 +1,207 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.1.0); defaults to v<module.prop version>'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          MOD_VER=$(sed -n 's/^version=//p' module/module.prop | head -n 1)
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "${{ github.event.inputs.tag }}" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="v${MOD_VER}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$MOD_VER" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android NDK 29 & SDK tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;29.0.14206865" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" > /dev/null
+          NDK_BIN="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          echo "NDK_BIN=$NDK_BIN" >> "$GITHUB_ENV"
+          echo "ANDROID_JAR=$ANDROID_HOME/platforms/android-36/android.jar" >> "$GITHUB_ENV"
+          echo "BUILD_TOOLS=$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_ENV"
+
+      - name: Build open-source patches & run unit tests
+        run: |
+          # Rebuild from source to verify clean compilation and zero relocations
+          cp -a patch/out /tmp/repo_patch_out
+          bash patch/build_hook.sh
+          for h in hook hook_dms hook_ac4; do
+            rel=$("$NDK_BIN/llvm-readelf" -r "patch/out/$h.elf" | grep -c R_AARCH64 || true)
+            test "$rel" -eq 0
+          done
+          test "$(stat -c '%s' patch/out/hook_ac4.bin)" -le 6720
+          # Restore tracked .bin so build.py SHA-256 pinning stays exact across host OSes
+          cp /tmp/repo_patch_out/*.bin patch/out/
+
+          mkdir -p app/out
+          "$NDK_BIN/clang" --target=aarch64-linux-android35 -O2 -Wall -Wextra -Werror \
+            -fPIE -pie -fstack-protector-strong -Wl,--build-id=none -s \
+            -o app/out/audioinfo app/helper/audioinfo.c
+
+          gcc -O2 -o /tmp/test_hook patch/test_hook.c && /tmp/test_hook | grep -qx "合计：失败 0"
+          gcc -O2 -o /tmp/test_hook_dms patch/test_hook_dms.c && /tmp/test_hook_dms | grep -qx "合计：失败 0"
+          python3 tests/test_audioinfo.py app/helper/audioinfo.c
+
+          curl -fsSL -o /tmp/kotlin-stdlib.jar \
+            https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.3.0/kotlin-stdlib-2.3.0.jar
+          KOTLIN_STDLIB=/tmp/kotlin-stdlib.jar python3 tests/run_java.py
+
+      - name: Build full KSU module zip (when private assets Secret is configured)
+        id: fullbuild
+        env:
+          ASSETS_TOKEN: ${{ secrets.ASSETS_TOKEN }}
+          ASSETS_REPO: ${{ secrets.ASSETS_REPO }}
+          ASSETS_TAG: ${{ secrets.ASSETS_TAG }}
+          ORIG_ZIP_URL: ${{ secrets.ORIG_ZIP_URL }}
+          STOCK_PLAYER_URL: ${{ secrets.STOCK_PLAYER_URL }}
+          STOCK_NUPLAYER_URL: ${{ secrets.STOCK_NUPLAYER_URL }}
+          PATCHED_APK_URL: ${{ secrets.PATCHED_APK_URL }}
+          APK_KEYSTORE_B64: ${{ secrets.APK_KEYSTORE_B64 }}
+          APK_KEYSTORE_PASS: ${{ secrets.APK_KEYSTORE_PASS }}
+          APK_KEY_ALIAS: ${{ secrets.APK_KEY_ALIAS }}
+          ASSETS_AUTH_HEADER: ${{ secrets.ASSETS_AUTH_HEADER }}
+        run: |
+          mkdir -p release_assets stock app/out app/sign
+          HAVE_INPUTS=false
+
+          if [ -n "$ASSETS_TOKEN" ]; then
+            REPO="${ASSETS_REPO:-${GITHUB_REPOSITORY}-assets}"
+            ATAG="${ASSETS_TAG:-base-v1}"
+            echo "Fetching base assets from private repo ${REPO} (${ATAG})..."
+            GH_TOKEN="$ASSETS_TOKEN" gh release download "$ATAG" -R "$REPO" -D /tmp/base_assets
+            cp /tmp/base_assets/orig_dolby_ksu.zip "一加Ace5Pro官方杜比全景+解码器_KSU.zip"
+            cp /tmp/base_assets/liboplusmediaplayerservice.so stock/liboplusmediaplayerservice.so
+            cp /tmp/base_assets/libmediaplayerservice.so stock/libmediaplayerservice.so
+            HAVE_INPUTS=true
+          elif [ -n "$ORIG_ZIP_URL" ] && [ -n "$STOCK_PLAYER_URL" ] && [ -n "$STOCK_NUPLAYER_URL" ]; then
+            dl() {
+              if [ -n "$ASSETS_AUTH_HEADER" ]; then
+                curl -fsSL -H "$ASSETS_AUTH_HEADER" -o "$2" "$1"
+              else
+                curl -fsSL -o "$2" "$1"
+              fi
+            }
+            dl "$ORIG_ZIP_URL" "一加Ace5Pro官方杜比全景+解码器_KSU.zip"
+            dl "$STOCK_PLAYER_URL" "stock/liboplusmediaplayerservice.so"
+            dl "$STOCK_NUPLAYER_URL" "stock/libmediaplayerservice.so"
+            HAVE_INPUTS=true
+          fi
+
+          if [ "$HAVE_INPUTS" != "true" ]; then
+            echo "full_zip=false" >> "$GITHUB_OUTPUT"
+            echo "Private asset secrets not configured; publishing open-source patch artifacts."
+            exit 0
+          fi
+
+          if [ -n "$PATCHED_APK_URL" ]; then
+            if [ -n "$ASSETS_AUTH_HEADER" ]; then
+              curl -fsSL -H "$ASSETS_AUTH_HEADER" -o app/out/LunarisDolby.apk "$PATCHED_APK_URL"
+            else
+              curl -fsSL -o app/out/LunarisDolby.apk "$PATCHED_APK_URL"
+            fi
+          fi
+
+          if [ ! -f app/out/LunarisDolby.apk ] || [ ! -f app/out/quiet.dex ]; then
+            if [ -n "$APK_KEYSTORE_B64" ]; then
+              echo "$APK_KEYSTORE_B64" | base64 -d > app/sign/dolby_pjz110.p12
+            fi
+            curl -fsSL -o /tmp/jadx.zip \
+              https://github.com/skylot/jadx/releases/download/v1.5.6/jadx-1.5.6.zip
+            unzip -q /tmp/jadx.zip -d /tmp/jadx
+            JADX_JAR=$(ls /tmp/jadx/lib/jadx-*-all.jar | head -n 1)
+            KEYSTORE_PASS="${APK_KEYSTORE_PASS:-dolby_pjz110}" \
+            KEY_ALIAS="${APK_KEY_ALIAS:-dolby}" \
+            JADX_JAR="$JADX_JAR" \
+            KOTLIN_STDLIB=/tmp/kotlin-stdlib.jar \
+              python3 build_app.py
+          fi
+
+          python3 build.py
+          ZIP=$(ls -t dist/*.zip | head -n 1)
+          PYTHONIOENCODING=utf-8 python3 patch/run_hook_ac4.py "$ZIP" | tee /tmp/ac4_sim.log
+          tail -n 1 /tmp/ac4_sim.log | grep -q "失败 0 ；.*没跑到的 \[\]"
+          bash tests/simulate.sh
+
+          cp "$ZIP" release_assets/
+          echo "full_zip=true" >> "$GITHUB_OUTPUT"
+
+      - name: Package patch artifacts & checksums
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          mkdir -p release_assets
+          tar -czf "release_assets/dolby-pjz110-fix-patches-${TAG}.tar.gz" \
+            patch/out/hook.bin \
+            patch/out/hook_dms.bin \
+            patch/out/hook_ac4.bin \
+            patch/out/nuplayer.bin \
+            app/out/audioinfo \
+            module/
+          (cd release_assets && sha256sum * > SHA256SUMS.txt)
+          cat release_assets/SHA256SUMS.txt
+
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          VER="${{ steps.meta.outputs.version }}"
+          python3 - "$VER" <<'PY' > /tmp/release_notes.md
+          import re, sys
+          ver = sys.argv[1]
+          text = open('CHANGELOG.md', encoding='utf-8').read()
+          m = re.search(rf'^## {re.escape(ver)}\b.*?(?=^## |\Z)', text, re.M | re.S)
+          if m:
+              print(m.group(0).strip())
+          else:
+              print(f"Release {ver}")
+          PY
+          {
+            echo ""
+            echo "### SHA-256"
+            echo '```'
+            cat release_assets/SHA256SUMS.txt
+            echo '```'
+          } >> /tmp/release_notes.md
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.tag }}
+          body_path: /tmp/release_notes.md
+          files: release_assets/*
