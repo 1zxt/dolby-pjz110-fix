@@ -41,7 +41,7 @@ jobs:
           python-version: '3.12'
 
       - name: Setup JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -60,7 +60,7 @@ jobs:
 
       - name: Build open-source patches & run unit tests
         run: |
-          # Keep repo patch/out/*.bin verified; rebuild into temp dir to verify clean compilation
+          # Rebuild from source to verify clean compilation and zero relocations
           cp -a patch/out /tmp/repo_patch_out
           bash patch/build_hook.sh
           for h in hook hook_dms hook_ac4; do
@@ -84,9 +84,12 @@ jobs:
             https://repo1.maven.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.3.0/kotlin-stdlib-2.3.0.jar
           KOTLIN_STDLIB=/tmp/kotlin-stdlib.jar python3 tests/run_java.py
 
-      - name: Build full KSU module zip (when private input Secrets are configured)
+      - name: Build full KSU module zip (when private assets Secret is configured)
         id: fullbuild
         env:
+          ASSETS_TOKEN: ${{ secrets.ASSETS_TOKEN }}
+          ASSETS_REPO: ${{ secrets.ASSETS_REPO }}
+          ASSETS_TAG: ${{ secrets.ASSETS_TAG }}
           ORIG_ZIP_URL: ${{ secrets.ORIG_ZIP_URL }}
           STOCK_PLAYER_URL: ${{ secrets.STOCK_PLAYER_URL }}
           STOCK_NUPLAYER_URL: ${{ secrets.STOCK_NUPLAYER_URL }}
@@ -96,28 +99,44 @@ jobs:
           APK_KEY_ALIAS: ${{ secrets.APK_KEY_ALIAS }}
           ASSETS_AUTH_HEADER: ${{ secrets.ASSETS_AUTH_HEADER }}
         run: |
-          mkdir -p release_assets
-          if [ -z "$ORIG_ZIP_URL" ] || [ -z "$STOCK_PLAYER_URL" ] || [ -z "$STOCK_NUPLAYER_URL" ]; then
+          mkdir -p release_assets stock app/out app/sign
+          HAVE_INPUTS=false
+
+          if [ -n "$ASSETS_TOKEN" ]; then
+            REPO="${ASSETS_REPO:-${GITHUB_REPOSITORY}-assets}"
+            ATAG="${ASSETS_TAG:-base-v1}"
+            echo "Fetching base assets from private repo ${REPO} (${ATAG})..."
+            GH_TOKEN="$ASSETS_TOKEN" gh release download "$ATAG" -R "$REPO" -D /tmp/base_assets
+            cp /tmp/base_assets/orig_dolby_ksu.zip "一加13官方c17103杜比全景+解码器_KSU_1.zip"
+            cp /tmp/base_assets/liboplusmediaplayerservice.so stock/liboplusmediaplayerservice.so
+            cp /tmp/base_assets/libmediaplayerservice.so stock/libmediaplayerservice.so
+            HAVE_INPUTS=true
+          elif [ -n "$ORIG_ZIP_URL" ] && [ -n "$STOCK_PLAYER_URL" ] && [ -n "$STOCK_NUPLAYER_URL" ]; then
+            dl() {
+              if [ -n "$ASSETS_AUTH_HEADER" ]; then
+                curl -fsSL -H "$ASSETS_AUTH_HEADER" -o "$2" "$1"
+              else
+                curl -fsSL -o "$2" "$1"
+              fi
+            }
+            dl "$ORIG_ZIP_URL" "一加13官方c17103杜比全景+解码器_KSU_1.zip"
+            dl "$STOCK_PLAYER_URL" "stock/liboplusmediaplayerservice.so"
+            dl "$STOCK_NUPLAYER_URL" "stock/libmediaplayerservice.so"
+            HAVE_INPUTS=true
+          fi
+
+          if [ "$HAVE_INPUTS" != "true" ]; then
             echo "full_zip=false" >> "$GITHUB_OUTPUT"
-            echo "Private input secrets not configured; publishing open-source patch artifacts."
+            echo "Private asset secrets not configured; publishing open-source patch artifacts."
             exit 0
           fi
 
-          dl() {
-            if [ -n "$ASSETS_AUTH_HEADER" ]; then
-              curl -fsSL -H "$ASSETS_AUTH_HEADER" -o "$2" "$1"
-            else
-              curl -fsSL -o "$2" "$1"
-            fi
-          }
-
-          mkdir -p stock app/out app/sign
-          dl "$ORIG_ZIP_URL" "一加13官方c17103杜比全景+解码器_KSU_1.zip"
-          dl "$STOCK_PLAYER_URL" "stock/liboplusmediaplayerservice.so"
-          dl "$STOCK_NUPLAYER_URL" "stock/libmediaplayerservice.so"
-
           if [ -n "$PATCHED_APK_URL" ]; then
-            dl "$PATCHED_APK_URL" "app/out/LunarisDolby.apk"
+            if [ -n "$ASSETS_AUTH_HEADER" ]; then
+              curl -fsSL -H "$ASSETS_AUTH_HEADER" -o app/out/LunarisDolby.apk "$PATCHED_APK_URL"
+            else
+              curl -fsSL -o app/out/LunarisDolby.apk "$PATCHED_APK_URL"
+            fi
           fi
 
           if [ ! -f app/out/LunarisDolby.apk ] || [ ! -f app/out/quiet.dex ]; then

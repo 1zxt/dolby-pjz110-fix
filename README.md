@@ -89,12 +89,12 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（183 �
 推送 `v*` 标签（如 `git tag v1.1.0 && git push origin v1.1.0`）或在 Actions 页面手动触发 **Release** 即可自动创建 GitHub Release 并附带 `CHANGELOG.md` 对应章节和 `SHA256SUMS.txt`：
 
 - **默认模式（不配 Secrets）**：自动验证全部开源补丁与单测，并发布 `dolby-pjz110-fix-patches-<tag>.tar.gz`；完整模块包可手动附到 Release 页面。
-- **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置以下私有下载源与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,524 + 183 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
-  - `ORIG_ZIP_URL`：原模块 zip 下载链接
-  - `STOCK_PLAYER_URL`：`liboplusmediaplayerservice.so` 下载链接
-  - `STOCK_NUPLAYER_URL`：`libmediaplayerservice.so` 下载链接
-  - `ASSETS_AUTH_HEADER`（可选）：访问私有存储时的 HTTP Header（如 `Authorization: Bearer ...`）
-  - `APK_KEYSTORE_B64`（可选，或使用 `PATCHED_APK_URL`）：`base64` 编码的 PKCS12 签名密钥库，可配合 `APK_KEYSTORE_PASS` / `APK_KEY_ALIAS`
+- **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,524 + 183 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
+  - **推荐（私有资产仓库）**：
+    - `ASSETS_TOKEN`：仅对私有资产仓（默认 `<owner>/<repo>-assets`、标签 `base-v1`）有 `Contents: Read-only` 权限的 Fine-grained PAT
+    - `APK_KEYSTORE_B64`：`base64` 编码的 PKCS12 签名密钥库（可选配 `APK_KEYSTORE_PASS` / `APK_KEY_ALIAS`）
+    - `ASSETS_REPO` / `ASSETS_TAG`（可选）：覆盖默认私有资产仓库名和 Release 标签
+  - **备选（外部直链）**：也可改为提供 `ORIG_ZIP_URL`、`STOCK_PLAYER_URL`、`STOCK_NUPLAYER_URL`（及可选 `ASSETS_AUTH_HEADER` / `PATCHED_APK_URL`）
 
 ---
 
