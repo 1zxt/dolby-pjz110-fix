@@ -194,7 +194,7 @@ def main():
     w.mkdir(parents=True, exist_ok=True)
     out = APP / 'out'
     out.mkdir(exist_ok=True)
-    src = zipfile.ZipFile(glob.glob(str(ROOT / '一加13官方*.zip'))[0]).read(SRC_IN_ZIP)
+    src = zipfile.ZipFile(glob.glob(str(ROOT / '一加Ace5Pro官方杜比全景+解码器_KSU.zip'))[0]).read(SRC_IN_ZIP)
     assert hashlib.sha256(src).hexdigest() == SRC_SHA
     (w / 'src.apk').write_bytes(src)
     z = zipfile.ZipFile(w / 'src.apk')

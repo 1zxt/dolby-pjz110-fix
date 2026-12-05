@@ -4,8 +4,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, 'patch'))
 sys.dont_write_bytecode = True
 import patch_libs
-SRC = os.path.join(HERE, '一加13官方c17103杜比全景+解码器_KSU_1.zip')
-SRC_SHA = '6a3af66bb7e6a013d1feb50f9495186587e403e641ee98c4b7daa06c6b6eb86d'
+SRC = os.path.join(HERE, '一加Ace5Pro官方杜比全景+解码器_KSU.zip')
+SRC_SHA = 'af1e8e1fede45f7fde46b6defd518eeb7fc0462110e6dacd93632af2c5d85099'
 MOD = os.path.join(HERE, 'module')
 DIST = os.path.join(HERE, 'dist')
 STOCK = {  # 2026-12-02 从 PJZ110_17.0.1.202(CN01) 读到的原文件校验值
@@ -18,13 +18,13 @@ VINTF = [
     ('vintf/clearkey.xml', 'early/vintf/vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml', '/vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml', 'u:object_r:vendor_configs_file:s0'),
 ]
 PLAYER = os.path.join(HERE, 'stock', 'liboplusmediaplayerservice.so')  # 手机原文件，只用来核对，不进包
-PLAYER_SHA = 'a5ecaec1d3215f08ed62989806ba81c3562b504f6b359fb8d82ee31a0f67ac1c'
+PLAYER_SHA = '344fe6e027313a10af052f9861c7e1195756067548e17608028039bb2ba8bdda'
 PLAYER_FIX = [  # 位置、原指令、跳到哪里：把“相等才跳”改成“一定跳”
     (0x1b454, '00030034', 0x1b4b4),  # 创建解码器前的判断
     (0x1bdfc, 'e0040034', 0x1be98),  # 通知应用“不支持 AC3”前的判断
 ]
 NUPLAYER = os.path.join(HERE, 'stock', 'libmediaplayerservice.so')  # 手机原文件，只用来核对，不进包
-NUPLAYER_SHA = 'd451f3702175cbc4ca218b00e54042cedbacaf7860437900fbc2ca7659d3bcc0'
+NUPLAYER_SHA = '87d30ae8ca03db0f11d710c961430a311c6f07d1255d1b57d862fe3feefc8b6b'
 NUPLAYER_CODE = os.path.join(HERE, 'patch', 'out', 'nuplayer.bin')   # 由 patch/build_hook.sh 编译
 NUPLAYER_CODE_SHA = '6e8221188b8ad4213540aa121120a9f838e6bf9c708d6333fffd22a6b17a5533'
 NUPLAYER_AT = 0x17e580     # 放在代码段末尾空白处（与 nuplayer.ld 一致）
