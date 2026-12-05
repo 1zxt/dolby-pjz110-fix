@@ -1,13 +1,13 @@
 # 各脚本共用；使用前先设置 M
-ID=dolby_pjz110_fix
+ID=dolby_pkr110_fix
 OLD_ID=mio_dolby_c17_generated
-TEST_ID=dolby_pjz110_nm  # 之前的测试版，服务同名，不能同时装
+TEST_ID=dolby_pkr110_nm  # 之前的测试版，服务同名，不能同时装
 BB=/data/adb/ksu/bin/busybox
-NM_DIR=/data/adb/modules/nomount
-NM_MIN=785
+NM_DIR=/data/adb/modules/hybrid_mount
+NM_MIN=6.2.6
 DOLBY_APP=org.lunaris.dolby
 LOGS=/data/adb/$ID/logs
-BASE_DESC='杜比音效和解码。只用于一加 13（PJZ110）、Android 17，需要 NoMount 2.3.1 或更新。'
+BASE_DESC='杜比音效和解码。只用于一加 ace5pro（PJZ110）、Android 17，需要 NoMount 2.3.1 或更新。'
 
 boot_id() { cat /proc/sys/kernel/random/boot_id; }
 
