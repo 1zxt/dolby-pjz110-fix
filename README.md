@@ -8,7 +8,7 @@
 
 当前版本：`1.1.0`（`versionCode 122`）。原模块作者：科比；修复与增强：Andrea-lyz。
 
-> **免责声明与版权说明**：本仓库仅开源原创的补丁代码、脚本、测试工具与文档，**不包含**任何第三方杜比闭源库、OEM 系统库、原模块安装包或签名私钥。
+> **免责声明与版权说明**：本仓库 Git 源码树仅包含原创的补丁代码、脚本、测试工具与文档，**不包含**签名私钥及 OEM 系统库；科比原模块底包另附于 [upstream-base Release](https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/tag/upstream-base) 供本地复现构建使用，版权归原作者及杜比/OEM 厂商所有。
 
 ---
 
@@ -71,11 +71,15 @@ python3 tests/run_java.py
 
 | 路径 | 说明 | SHA-256 |
 |---|---|---|
-| `一加13官方c17103杜比全景+解码器_KSU_1.zip` | 科比原模块安装包 | `6a3af66bb7e6a013d1feb50f9495186587e403e641ee98c4b7daa06c6b6eb86d` |
+| `一加13官方c17103杜比全景+解码器_KSU_1.zip` | 科比原模块安装包（[Releases 下载](https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/download/upstream-base/op13_c17103_dolby_ksu_orig.zip)） | `6a3af66bb7e6a013d1feb50f9495186587e403e641ee98c4b7daa06c6b6eb86d` |
 | `stock/liboplusmediaplayerservice.so` | PJZ110 原系统 `/system_ext/lib64` 库（仅校验，不进包） | `a5ecaec1d3215f08ed62989806ba81c3562b504f6b359fb8d82ee31a0f67ac1c` |
 | `stock/libmediaplayerservice.so` | PJZ110 原系统 `/system/lib64` 库（仅校验，不进包） | `d451f3702175cbc4ca218b00e54042cedbacaf7860437900fbc2ca7659d3bcc0` |
 
 ```bash
+# 下载科比原模块底包到仓库根目录
+curl -fL -o "一加13官方c17103杜比全景+解码器_KSU_1.zip" \
+  https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/download/upstream-base/op13_c17103_dolby_ksu_orig.zip
+
 python3 build_app.py          # 生成 app/out/（首次会生成本地签名或使用 KEYSTORE_PATH）
 python3 build.py              # 生成 dist/dolby_pjz110_fix-1.1.0.zip
 python3 patch/run_hook_ac4.py # AC-4 补丁逐条指令仿真（1524 项，100% 指令覆盖）
