@@ -565,7 +565,7 @@ mkdir -p "$L"; echo 'C2SoftAc4Dec: -> initDecoder' > "$L/codec.log"; crash; X="$
 ok '存档：崩溃记录原样存下' '[ "$(dirs)" = 1 ] && gzip -dc "$X/tombstone-mio-dolby-codec-100.txt.gz" | cmp -s - "$ROOT/data/tombstones/tombstone_16"'
 ok '存档：总表记了一行' '[ "$(lines)" = 1 ] && grep -q "mio-dolby-codec 崩溃：signal 7 (SIGBUS)，pid=100，发生于 2026-12-03 00:34:28，详情 crash/" "$L/errors.log"'
 ok '存档：存了解码服务之前的日志' 'grep -q initDecoder "$X/codec.txt"'
-ok '存档：摘要有崩溃位置，没有内存内容' 'grep -q "#00 pc" "$X/info.txt" && grep -q "版本\|1.1.0" "$X/info.txt" && ! grep -q SECRETMEM "$X/info.txt"'
+ok '存档：摘要有崩溃位置，没有内存内容' 'grep -q "#00 pc" "$X/info.txt" && grep -qF "$(sed -n "s/^version=//p" "$HERE/module/module.prop")" "$X/info.txt" && ! grep -q SECRETMEM "$X/info.txt"'
 ok '存档：系统日志只取指定标签，去掉通知' 'grep -q "allocate(c2.dolby" "$X/audio.txt" && ! grep -qi notification "$X/audio.txt" && grep -q -- "-s CCodec:D" "$ROOT/logcat.args" && ! grep -q "\*:" "$ROOT/logcat.args" && ! grep -q NuPlayer "$ROOT/logcat.args"'
 ok '存档：内核日志只留相关行' 'grep -q "mio-dolby-codec.*SIGBUS" "$X/info.txt" && grep -q "Service .media. (pid 5)" "$X/info.txt" && ! grep -q mediadrm "$X/info.txt"'
 state mio-dolby-codec running; crash; crash

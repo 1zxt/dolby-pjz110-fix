@@ -525,8 +525,12 @@ public final class HeadTrackPageView extends ScrollView implements HeadTrackCont
     public void setPageSelected(boolean selected) {
         if (this.pageSelected == selected) return;
         this.pageSelected = selected;
-        ctrl.setObserver(selected ? this : null);
-        ctrl.setScreenVisible(selected);
+        if (selected) {
+            ctrl.setObserver(this);
+            ctrl.setScreenVisible(true);
+        } else {
+            ctrl.releaseObserver(this);
+        }
         stage3d.setActive(selected);
         if (selected) {
             // 若当前没有真实头部追踪传感器，自动启用手动拖拽模拟，避免画面僵死

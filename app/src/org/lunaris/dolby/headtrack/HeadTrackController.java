@@ -244,6 +244,16 @@ public final class HeadTrackController {
         this.observer = obs;
     }
 
+    /**
+     * 页面视图退出时调用：只有当前登记的就是它，才清空并停掉实时会话。
+     * Compose 重建页面（例如切换深浅色）时新视图先登记、旧视图后脱离，旧视图不能把新视图的会话关掉。
+     */
+    public void releaseObserver(UiObserver obs) {
+        if (observer != obs) return;
+        observer = null;
+        setScreenVisible(false);
+    }
+
     public boolean isAlwaysShow() {
         return alwaysShow;
     }

@@ -117,5 +117,16 @@
 - 电脑测试：两首实测全曲（11,662 帧 OAMD）100% 命中，Q14 整数输出与浮点参考各有效声道 RMS 差 ≤ 0.006 dB、零硬削波；`patch/run_hook_ac4.py` 1,524 项全过且 1,421 条指令 100% 覆盖；`tests/simulate.sh` 183 项全过。
 - 真机（2026-12-04 实测，Salt 播放 21 路 AC4 全景声 + 蓝牙耳机空间音频）：`AudioOut_10D`（SPATIALIZER）确认 `Chn mask = 0002D63F`（7.1.4 12 声道）、48 kHz、0 underruns / 0 delayed writes、`dolbycodecservice` CPU ~3.5%、无崩溃，听感正常；1.1.0 装机重启后自动启用 `AC4_MC 12`。
 
+## 1.2.0（正式版）：杜比 App 新增头部追踪 3D 可视化页
+- 底栏动态第 4 页「追踪」：系统空间音频的头部追踪开着时出现（“高级”→“头部追踪可视化”可设为始终显示，便于离线预览）；关掉头追时若正停在这一页会自动回到首页。
+- 3D 画面：半透明人头 + 入耳式耳机，双层斐波那契球面点阵，声道按当前音频格式（无播放时用 7.1.4 参考）摆成胶囊（水平 / LFE / 天空三种样式）。转头时对着的方向点阵外凸、变色、发光，其余点退后；三种视角（正面中置 / 后上听音 / 顶视雷达），拖动方向在任何视角都跟手。
+- 姿态来源：Root 原生桥（`SpatialBridge`，打包在 `quiet.dex`，由 `audioinfo` 的 `spatial_bridge` 命令按需拉起）注册系统 `ISpatializerHeadToSoundStagePoseCallback`，60Hz 直读系统真实姿态（自带系统自动回正）；桥不可用时退回头追传感器或 `headpose` 轮询。只在这一页可见且 App 在前台时运行。
+- 「同步驱动耳机听感（Root）」：手动拖拽、自动演示、或点击声道胶囊锁定方位时，用 `setSpatializerGlobalTransform` 实时转动耳机里的真实声场；锁定在实时追踪下同样生效（真实转头叠加其上），LFE 只高亮不锁定。关开关、离开页面、退后台、断开或进程被杀时自动清零复原；桥重连后自动补回当前角度。「归中校准」同步调用系统 `recenterHeadTracker()`。
+- 手动拖拽与自动演示两个开关相互独立：都开时拖动会临时接管，停手后演示从当前角度接着走。
+- `audioinfo` 新增 `spatial`、`headpose`、`spatial_bridge` 三条固定命令（仍只回答杜比 App 自己）；`spatial_bridge` 是唯一会改动系统声场的命令。
+- 杜比 App versionCode 12（versionName `AlphaDroid-port-3.1.3-20261206`）。
+- 电脑测试：`tests/run_java.py` 170 项（含头部追踪 28 项：声道摆位、四元数互逆、锁定后声道正对鼻尖、推送变换往返等）、`tests/test_audioinfo.py` 32 项、`tests/simulate.sh` 183 项全过。
+- 真机（2026-12-06，PJZ110 · OPPO Enco X3 · 7.1.4 AC4）：60Hz 原生姿态直连，抬头 / 低头 / 转头 / 歪头方向正确；手动拖拽、自动演示、声道锁定都能同步转动耳机里的声场；归中校准正常；无异常日志。
+
 ## 没测过
 有线（USB-C）耳机；扬声器下开空间音频；双声道 E-AC3 配合空间音频时不加环绕；QQ音乐里 AC4 播放中换声道（Salt 已测）。
