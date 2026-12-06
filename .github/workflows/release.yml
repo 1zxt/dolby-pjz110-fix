@@ -107,7 +107,7 @@ jobs:
             ATAG="${ASSETS_TAG:-base-v1}"
             echo "Fetching base assets from private repo ${REPO} (${ATAG})..."
             GH_TOKEN="$ASSETS_TOKEN" gh release download "$ATAG" -R "$REPO" -D /tmp/base_assets
-            cp /tmp/base_assets/orig_dolby_ksu.zip "一加13官方c17103杜比全景+解码器_KSU_1.zip"
+            cp /tmp/base_assets/orig_dolby_ksu.zip "一加Ace5Pro官方杜比全景+解码器_KSU.zip"
             cp /tmp/base_assets/liboplusmediaplayerservice.so stock/liboplusmediaplayerservice.so
             cp /tmp/base_assets/libmediaplayerservice.so stock/libmediaplayerservice.so
             HAVE_INPUTS=true
