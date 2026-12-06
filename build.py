@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.join(HERE, 'patch'))
 sys.dont_write_bytecode = True
 import patch_libs
 SRC = os.path.join(HERE, '一加Ace5Pro官方杜比全景+解码器_KSU.zip')
-SRC_SHA = 'af1e8e1fede45f7fde46b6defd518eeb7fc0462110e6dacd93632af2c5d85099'
+SRC_SHA = 'e69e91eda22205b162263be291095572249d2e75a1d57413351776f3bf17cc51'
 MOD = os.path.join(HERE, 'module')
 DIST = os.path.join(HERE, 'dist')
 STOCK = {  # 2026-12-02 从 PJZ110_17.0.1.202(CN01) 读到的原文件校验值
