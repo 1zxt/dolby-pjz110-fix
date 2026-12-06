@@ -43,11 +43,10 @@ KOTLIN = os.environ.get('KOTLIN_STDLIB') or next(iter(sorted(glob.glob(
     r'F:\caches\gradle\caches\modules-2\files-2.1\org.jetbrains.kotlin\kotlin-stdlib\2.3.*\*\kotlin-stdlib-2.3.*.jar'))), '')
 SRC_SHA = '3db88da3fb7c031f1897ca5bd636d9113e9f9194cb59a2e02663d596053994cd'
 SRC_IN_ZIP = 'system/system_ext/priv-app/LunarisDolby/LunarisDolby.apk'
-OLD_NAME, NEW_NAME = 'AlphaDroid-port-3.1.3-20260818', 'AlphaDroid-port-3.1.3-20261206'
-OLD_CODE, NEW_CODE = 5, 12
+OLD_NAME, NEW_NAME = 'ColorOS17-3.1.6', 'ColorOS17-3.1.6-2026'
+OLD_CODE, NEW_CODE = 8, 11
 SVC = 'Lorg/lunaris/dolby/service/DolbyEffectService'
 INFO = 'Lorg/lunaris/dolby/info/AudioInfo'
-HTNAV = 'Lorg/lunaris/dolby/headtrack/HeadTrackNav'
 REPO = 'Lorg/lunaris/dolby/data/DolbyRepository'
 DSM = 'Lorg/lunaris/dolby/data/DeviceStateManager'
 
@@ -92,60 +91,6 @@ SMALI = [
      r'    invoke-static {v0, p1, p2}, Lorg/lunaris/dolby/fix/DeviceMemoryFix;->restore(Landroid/content/SharedPreferences;Ljava/lang/String;' + REPO + r';)Z\n\n'
      r'    move-result v0\n\n'
      r'    return v0\n'),
-    # 头部追踪可视化：动态第 4 页（HorizontalPager 页数、路由映射、第 4 页内容与切页协程）
-    ('org/lunaris/dolby/ui/screens/NavigationKt.smali', ' MainPagerScreen$lambda$0$0()I',
-     r'    const/4 v0, 0x3\n\n    return v0',
-     r'    invoke-static {}, ' + HTNAV + r';->pageCount()I\n\n    move-result v0\n\n    return v0'),
-    ('org/lunaris/dolby/ui/screens/NavigationKt.smali', ' MainPagerScreen(',
-     r'    invoke-virtual \{v5\}, Landroidx/compose/foundation/pager/PagerState;->getCurrentPage\(\)I\n\n    move-result v6\n\n    const-string v7, "settings"[\s\S]*?move-object/from16 v24, v7',
-     r'    invoke-virtual {v5}, Landroidx/compose/foundation/pager/PagerState;->getCurrentPage()I\n\n'
-     r'    move-result v6\n\n'
-     r'    invoke-static {v6, v8}, ' + HTNAV + r';->routeForPage(ILandroidx/compose/runtime/Composer;)Ljava/lang/String;\n\n'
-     r'    move-result-object v7\n\n'
-     r'    move-object/from16 v24, v7'),
-    ('org/lunaris/dolby/ui/screens/NavigationKt.smali', ' MainPagerScreen$lambda$2$0(',
-     r'(    const p0, -0x2437ee55\n\n    \.line 90\n    invoke-interface \{p5, p0\}, Landroidx/compose/runtime/Composer;->startReplaceGroup\(I\)V\n\n)(    invoke-interface \{p5\}, Landroidx/compose/runtime/Composer;->endReplaceGroup\(\)V)',
-     r'\1    const/4 p2, 0x3\n\n    if-ne p4, p2, :cond_ht_end\n\n    invoke-static {p5}, ' + HTNAV + r';->pageContent(Landroidx/compose/runtime/Composer;)V\n\n    :cond_ht_end\n\2'),
-    ('org/lunaris/dolby/ui/screens/NavigationKt$MainPagerScreen$2$2$1$1$1.smali', ' invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;',
-     r'(    iget-object p1, p0, Lorg/lunaris/dolby/ui/screens/NavigationKt\$MainPagerScreen\$2\$2\$1\$1\$1;->\$route:Ljava/lang/String;\n\n)(    invoke-virtual \{p1\}, Ljava/lang/String;->hashCode\(\)I)',
-     r'\1    const-string v1, "head_tracking"\n\n'
-     r'    invoke-virtual {p1, v1}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z\n\n'
-     r'    move-result v1\n\n'
-     r'    if-eqz v1, :cond_ht_orig\n\n'
-     r'    iget-object v3, p0, Lorg/lunaris/dolby/ui/screens/NavigationKt$MainPagerScreen$2$2$1$1$1;->$pagerState:Landroidx/compose/foundation/pager/PagerState;\n\n'
-     r'    move-object v7, p0\n\n'
-     r'    check-cast v7, Lkotlin/coroutines/Continuation;\n\n'
-     r'    iput v2, p0, Lorg/lunaris/dolby/ui/screens/NavigationKt$MainPagerScreen$2$2$1$1$1;->label:I\n\n'
-     r'    const/4 v4, 0x3\n\n'
-     r'    const/4 v5, 0x0\n\n'
-     r'    const/4 v6, 0x0\n\n'
-     r'    const/4 v8, 0x6\n\n'
-     r'    const/4 v9, 0x0\n\n'
-     r'    invoke-static/range {v3 .. v9}, Landroidx/compose/foundation/pager/PagerState;->animateScrollToPage$default(Landroidx/compose/foundation/pager/PagerState;IFLandroidx/compose/animation/core/AnimationSpec;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;\n\n'
-     r'    move-result-object p0\n\n'
-     r'    if-ne p0, v0, :cond_8c\n\n'
-     r'    goto :goto_8b\n\n'
-     r'    :cond_ht_orig\n\2'),
-    # 悬浮 Dock 栏：条件挂载第 4 项“追踪”，并暴露 NavToolbarItemBridge 复用原版动效与配色
-    ('org/lunaris/dolby/ui/components/FloatingNavToolbarKt.smali', ' FloatingNavToolbar$lambda$0$0(',
-     r'(    invoke-static/range \{v0 \.\. v16\}, Lorg/lunaris/dolby/ui/components/FloatingNavToolbarKt;->NavToolbarItem-LlKo8No\([^\n]+\n\n)(    invoke-static \{\}, Landroidx/compose/runtime/ComposerKt;->isTraceInProgress\(\)Z)',
-     r'\1    move/from16 v0, p0\n\n'
-     r'    move/from16 v1, p12\n\n'
-     r'    move/from16 v2, p13\n\n'
-     r'    move-wide/from16 v3, p1\n\n'
-     r'    move-wide/from16 v5, p3\n\n'
-     r'    move-wide/from16 v7, p5\n\n'
-     r'    move-wide/from16 v9, p7\n\n'
-     r'    move-object/from16 v11, p11\n\n'
-     r'    move-object/from16 v12, p15\n\n'
-     r'    invoke-static/range {v0 .. v12}, ' + HTNAV + r';->toolbarItem(ZZZJJJJLkotlin/jvm/functions/Function1;Landroidx/compose/runtime/Composer;)V\n\n\2'),
-    ('org/lunaris/dolby/ui/components/FloatingNavToolbarKt.smali', ' NavToolbarItem-LlKo8No(',
-     r'^(\.method private static final NavToolbarItem-LlKo8No\()',
-     r'.method public static final NavToolbarItemBridge(Landroidx/compose/ui/graphics/vector/ImageVector;Ljava/lang/String;ZJJJJLkotlin/jvm/functions/Function0;Landroidx/compose/ui/Modifier;ZLandroidx/compose/runtime/Composer;II)V\n'
-     r'    .registers 17\n\n'
-     r'    invoke-static/range {p0 .. p16}, Lorg/lunaris/dolby/ui/components/FloatingNavToolbarKt;->NavToolbarItem-LlKo8No(Landroidx/compose/ui/graphics/vector/ImageVector;Ljava/lang/String;ZJJJJLkotlin/jvm/functions/Function0;Landroidx/compose/ui/Modifier;ZLandroidx/compose/runtime/Composer;II)V\n\n'
-     r'    return-void\n'
-     r'.end method\n\n\1'),
 ]
 
 
@@ -222,7 +167,7 @@ def compile_info(w):
         run('java', '-cp', BT / 'lib/d8.jar', 'com.android.tools.r8.D8', '--release', '--min-api', '35',
             '--lib', ANDROID, '--classpath', stubs, '--classpath', KOTLIN, '--output', dex, *files)
         return (dex / 'classes.dex').read_bytes()
-    quiet = [f for f in out.rglob('*.class') if f.name.startswith('QuietChannel') or f.name.startswith('SpatialBridge')]
+    quiet = [f for f in out.rglob('*.class') if f.name.startswith('QuietChannel')]
     return d8(sorted(f for f in out.rglob('*.class') if f not in quiet)), d8(quiet)
 
 
@@ -249,7 +194,7 @@ def main():
     w.mkdir(parents=True, exist_ok=True)
     out = APP / 'out'
     out.mkdir(exist_ok=True)
-    src = zipfile.ZipFile(glob.glob(str(ROOT / '一加13官方*.zip'))[0]).read(SRC_IN_ZIP)
+    src = zipfile.ZipFile(glob.glob(str(ROOT / '一加Ace5Pro官方杜比全景+解码器_KSU.zip'))[0]).read(SRC_IN_ZIP)
     assert hashlib.sha256(src).hexdigest() == SRC_SHA
     (w / 'src.apk').write_bytes(src)
     z = zipfile.ZipFile(w / 'src.apk')
