@@ -1,13 +1,14 @@
 # 各脚本共用；使用前先设置 M
-ID=dolby_pjz110_fix
+ID=dolby_pkr110_fix
 OLD_ID=mio_dolby_c17_generated
-TEST_ID=dolby_pjz110_nm  # 之前的测试版，服务同名，不能同时装
+TEST_ID=dolby_pkr110_nm  # 之前的测试版，服务同名，不能同时装
 BB=/data/adb/ksu/bin/busybox
 NM_DIR=/data/adb/modules/nomount
 NM_MIN=785
+HM_DIR=/data/adb/modules/hybrid_mount
 DOLBY_APP=org.lunaris.dolby
 LOGS=/data/adb/$ID/logs
-BASE_DESC='杜比音效和解码。只用于一加 13（PJZ110）、Android 17，需要 NoMount 2.3.1 或更新。'
+BASE_DESC='杜比音效和解码。只用于一加 Ace 5 Pro（PKR110）、Android 17，支持 NoMount / hybrid_mount。'
 
 boot_id() { cat /proc/sys/kernel/random/boot_id; }
 
@@ -29,16 +30,35 @@ pick_preinit_dir() {
 
 is_active() { [ -n "$P" ] && [ "$(cat "$P/bound" 2>/dev/null)" = "$(boot_id)" ]; }
 
-# 没问题时不输出；有问题时输出原因
+metamodule_kind() {
+    local mm
+    mm=$(readlink -f /data/adb/metamodule 2>/dev/null)
+    if [ "$mm" = "$NM_DIR" ]; then echo nomount
+    elif [ "$mm" = "$HM_DIR" ]; then echo hybrid_mount
+    else echo unknown; fi
+}
+
+# 没问题时不输出；有问题时输出原因（同时支持 NoMount 2.3.1+ 与 hybrid_mount）
 nomount_problem() {
-    local code
-    [ "$(readlink -f /data/adb/metamodule)" = "$NM_DIR" ] || { echo '当前元模块不是 NoMount'; return; }
-    [ ! -e "$NM_DIR/disable" ] && [ ! -e "$NM_DIR/remove" ] || { echo 'NoMount 已停用'; return; }
-    [ ! -e /data/adb/nomount/disable ] || { echo 'NoMount 的保护已触发'; return; }
-    code=$(sed -n 's/^versionCode=//p' "$NM_DIR/module.prop" | head -n 1)
-    case "$code" in ''|*[!0-9]*) echo '读不到 NoMount 版本'; return ;; esac
-    [ "$code" -ge "$NM_MIN" ] || { echo 'NoMount 版本低于 2.3.1'; return; }
-    "$NM_DIR/bin/nm" version >/dev/null 2>&1 || { echo 'NoMount 驱动没有响应'; return; }
+    local kind code
+    kind=$(metamodule_kind)
+    case "$kind" in
+        nomount)
+            [ ! -e "$NM_DIR/disable" ] && [ ! -e "$NM_DIR/remove" ] || { echo 'NoMount 已停用'; return; }
+            [ ! -e /data/adb/nomount/disable ] || { echo 'NoMount 的保护已触发'; return; }
+            code=$(sed -n 's/^versionCode=//p' "$NM_DIR/module.prop" | head -n 1)
+            case "$code" in ''|*[!0-9]*) echo '读不到 NoMount 版本'; return ;; esac
+            [ "$code" -ge "$NM_MIN" ] || { echo 'NoMount 版本低于 2.3.1'; return; }
+            "$NM_DIR/bin/nm" version >/dev/null 2>&1 || { echo 'NoMount 驱动没有响应'; return; }
+            ;;
+        hybrid_mount)
+            [ ! -e "$HM_DIR/disable" ] && [ ! -e "$HM_DIR/remove" ] || { echo 'hybrid_mount 已停用'; return; }
+            [ -r "$HM_DIR/module.prop" ] || { echo 'hybrid_mount 缺少 module.prop'; return; }
+            ;;
+        *)
+            echo '当前元模块不是 NoMount 或 hybrid_mount'
+            ;;
+    esac
 }
 
 # 读配置，只认 0 和 1

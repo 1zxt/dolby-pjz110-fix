@@ -6,21 +6,27 @@ M="$MODPATH"
 [ "$KSU" = true ] || abort '只支持 KernelSU'
 /data/adb/ksud initrc --help >/dev/null 2>&1 || abort '这个 KernelSU 不支持 initrc'
 [ -x "$BB" ] || abort '缺少 KernelSU busybox'
-[ "$(getprop ro.product.model)" = PJZ110 ] || abort '只支持一加 13（PJZ110）'
+[ "$(getprop ro.product.model)" = PKR110 ] || abort '只支持一加 Ace 5 Pro（PKR110）'
 [ "$(getprop ro.build.version.sdk)" = 37 ] || abort '只支持 Android 17'
 [ ! -d "/data/adb/modules/$OLD_ID" ] || abort '请先卸载原来的杜比模块并重启'
-[ ! -d "/data/adb/modules/$TEST_ID" ] || abort '请先卸载之前的测试版（dolby_pjz110_nm）并重启'
+[ ! -d "/data/adb/modules/$TEST_ID" ] || abort "请先卸载之前的测试版（$TEST_ID）并重启"
+mm_kind=$(metamodule_kind)
 problem=$(nomount_problem)
-[ -z "$problem" ] || abort "NoMount 不可用：$problem"
+[ -z "$problem" ] || abort "元模块不可用：$problem"
 [ -d /metadata ] || abort '没有 /metadata 分区'
 
 sha() { set -- $(sha256sum "$1" 2>/dev/null); echo "$1"; }
 # 解码器的库直接放进 /system_ext/lib64，系统里不能已有同名文件（本模块自己放的除外）
-rules=$("$NM_DIR/bin/nm" rule list 2>/dev/null)
+rules=
+[ "$mm_kind" = nomount ] && rules=$("$NM_DIR/bin/nm" rule list 2>/dev/null)
 while IFS="$tab" read -r source target size label; do
     case "$target" in /system_ext/lib64/*/*) continue ;; /system_ext/lib64/*) ;; *) continue ;; esac
     [ -e "$target" ] || continue
-    echo "$rules" | grep -qF "$target -> /data/adb/modules/$ID/" || abort "系统里已有同名库：$target"
+    if [ "$mm_kind" = nomount ]; then
+        echo "$rules" | grep -qF "$target -> /data/adb/modules/$ID/" || abort "系统里已有同名库：$target"
+    else
+        [ -e "/data/adb/modules/$ID/$source" ] || abort "系统里已有同名库：$target"
+    fi
 done < "$MODPATH/files.tsv"
 # 已装本模块时读到的是替换后的内容，也算正常
 while IFS="$tab" read -r source target stock ours label; do
@@ -30,7 +36,14 @@ while IFS="$tab" read -r source target stock ours label; do
 done < "$MODPATH/early/vintf.tsv"
 . "$MODPATH/stock.conf"
 now=$(sha /odm/etc/audio_effects_config.xml)
-[ "$now" = "$EFFECTS_STOCK" ] || [ "$now" = "$EFFECTS_OURS" ] || abort '系统音效配置与适配版本不同'
+if [ "$EFFECTS_STOCK" = auto ]; then
+    [ "$now" = "$EFFECTS_OURS" ] || (
+        grep -q '<audio_effects_conf' /odm/etc/audio_effects_config.xml 2>/dev/null &&
+        grep -q 'libOplusSpatializerAidl\.so' /odm/etc/audio_effects_config.xml 2>/dev/null
+    ) || abort '系统音效配置与 Ace 5 Pro 适配版本不同'
+else
+    [ "$now" = "$EFFECTS_STOCK" ] || [ "$now" = "$EFFECTS_OURS" ] || abort '系统音效配置与适配版本不同'
+fi
 
 set_perm_recursive "$MODPATH" 0 0 0755 0644
 while IFS="$tab" read -r source mode label; do
@@ -71,7 +84,7 @@ touch "$MODPATH/skip_mount"
 [ ! -d "/data/adb/modules/$ID/.runtime" ] || cp -a "/data/adb/modules/$ID/.runtime" "$MODPATH/"
 rm -f "$MODPATH/.runtime/player.off"
 
-ui_print '- 已适配 PJZ110 当前系统和 NoMount'
+ui_print "- 已适配 PKR110 当前系统和 $mm_kind"
 ui_print '- 开机失败一次，下次会自动停用'
 ui_print '- 系统更新后会自动停用，重新安装即可'
 ui_print '- 重启后约 2 分钟，可点“操作”查看状态'
