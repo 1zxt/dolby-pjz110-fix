@@ -119,7 +119,7 @@ jobs:
                 curl -fsSL -o "$2" "$1"
               fi
             }
-            dl "$ORIG_ZIP_URL" "一加13官方c17103杜比全景+解码器_KSU_1.zip"
+            dl "$ORIG_ZIP_URL" "一加Ace5Pro官方杜比全景+解码器_KSU.zip"
             dl "$STOCK_PLAYER_URL" "stock/liboplusmediaplayerservice.so"
             dl "$STOCK_NUPLAYER_URL" "stock/libmediaplayerservice.so"
             HAVE_INPUTS=true
