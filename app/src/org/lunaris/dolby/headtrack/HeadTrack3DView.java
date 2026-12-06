@@ -5,7 +5,6 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.RadialGradient;
@@ -49,7 +48,6 @@ public final class HeadTrack3DView extends View {
     private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF tmpRect = new RectF();
     private final RectF badgeRect = new RectF();
-    private final Path diamondPath = new Path();
 
     // 预烘焙贴图：柔光晕（发声区光晕、外层虚点）
     private final Bitmap spriteBokeh;
@@ -106,6 +104,12 @@ public final class HeadTrack3DView extends View {
     private final float[] spHitT = new float[20];
     private final float[] spHitR = new float[20];
     private final float[] spHitB = new float[20];
+    // 每帧先排好的胶囊位置与字号（点阵绘制前算好，用来让开胶囊）
+    private final float[] spBadgeL = new float[20];
+    private final float[] spBadgeT = new float[20];
+    private final float[] spBadgeR = new float[20];
+    private final float[] spBadgeB = new float[20];
+    private final float[] spTextSize = new float[20];
     private final float[] curEulerDeg = new float[3];
     private final int[] spOrder = new int[20];
     private int lastSpCount = 0;
@@ -647,6 +651,7 @@ public final class HeadTrack3DView extends View {
             spOrder[i] = i;
         }
         sortIndicesByZ(spOrder, spCamZ, spCount);
+        layoutBadges(spCount, dp);
 
         // 6) 计算双层斐波那契球面点阵：秩序流场微呼吸 + 声源定向向外凸起(Bulge) + 渐变光能量
         for (int i = 0; i < TOTAL_DOTS; i++) {
@@ -814,6 +819,7 @@ public final class HeadTrack3DView extends View {
                 size = 2.6f * dp * persp + e * 3.0f * dp;
                 alpha = (darkTheme ? 0.05f : 0.06f) + 0.17f * near;
             }
+            if (dotCrowdsBadge(dotSX[i], dotSY[i], cz, size, 4f * dp)) continue;
             if (backHalf) {
                 float dx = dotSX[i] - headCx, dy = dotSY[i] - headCy;
                 if (dx * dx + dy * dy < headR2) alpha *= 0.40f;   // 透过头模看到的背面点：只留一点影子
@@ -846,12 +852,59 @@ public final class HeadTrack3DView extends View {
         }
     }
 
+    /** 先排好每个胶囊的位置和字号：点阵要据此让开胶囊，绘制和点击热区也用同一份。 */
+    private void layoutBadges(int spCount, float dp) {
+        for (int i = 0; i < spCount; i++) {
+            ChannelLayout.Speaker sp = speakers.get(i);
+            if (!sp.active) {
+                spBadgeL[i] = spBadgeT[i] = spBadgeR[i] = spBadgeB[i] = 0f;
+                continue;
+            }
+            boolean sel = (sp.bit == selectedSpeakerBit);
+            float lv = spLevel[i];
+            boolean focused = sel || lv > 0.22f;
+            float eff = sel ? 1.0f : lv;
+            float depth01 = QuatMath.clamp((spCamZ[i] + R_INNER) / (2f * R_INNER), 0f, 1f);
+            float ts = (sel ? 10.6f : (focused ? 9.4f + 1.0f * eff : 8.3f)) * dp * (0.86f + 0.16f * depth01);
+            labelPaint.setTextSize(ts);
+            float tw = labelPaint.measureText(sp.code);
+            float padX = (focused ? 5.5f : 4.2f) * dp;
+            float padY = (focused ? 2.6f : 1.9f) * dp;
+            Paint.FontMetrics fm = labelPaint.getFontMetrics();
+            float pillH = (fm.descent - fm.ascent) + padY * 2f;
+            float pillW = Math.max(pillH * 1.15f, tw + padX * 2f);
+            float x = spScrX[i], y = spScrY[i];
+            spTextSize[i] = ts;
+            spBadgeL[i] = x - pillW * 0.5f;
+            spBadgeT[i] = y - pillH * 0.5f;
+            spBadgeR[i] = x + pillW * 0.5f;
+            spBadgeB[i] = y + pillH * 0.5f;
+        }
+    }
+
     /**
-     * 声道精密锚点渲染（与普通斐波那契点阵清晰区分）：
-     * - 水平声道 (L/C/R/Ls/Rs/Lb/Rb)：同心靶环 + 实心星核（主色蓝）
-     * - 低频声道 (LFE)：双层低频脉冲环（暖琥珀金，一眼识别重低音炮）
-     * - 天空声道 (TFL/TFR/TBL/TBR)：45° 菱形声学信标（天空紫，区分高空声道）
-     * - 均配备磨砂微胶囊标签，聚焦发声或选中时展开声波涟漪并高亮胶囊
+     * 这个点会不会和某个胶囊挤在一起：落在胶囊里或紧贴胶囊边（留 gap 的空隙），并且胶囊在它前面（或差不多同一深度）。
+     * 是的话这个点不画——声道胶囊本身就代表那个方向，旁边再贴一个点只会显得重叠、杂乱。
+     */
+    private boolean dotCrowdsBadge(float sx, float sy, float cz, float r, float gap) {
+        for (int s = 0; s < lastSpCount; s++) {
+            if (spBadgeR[s] <= spBadgeL[s]) continue;
+            if (spCamZ[s] < cz - 0.35f) continue;   // 胶囊明显在点后面：点正常压在前面
+            float pad = r + gap;
+            if (sx > spBadgeL[s] - pad && sx < spBadgeR[s] + pad
+                    && sy > spBadgeT[s] - pad && sy < spBadgeB[s] + pad) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 声道标识：每个声道只画一个胶囊，胶囊中心就是声道在球面上的真实位置（以前是“锚点圆环 + 上方标签”两个东西）。
+     * - 水平声道 (L/C/R/Ls/Rs/Lb/Rb)：全圆角胶囊，主色
+     * - 低频 (LFE)：全圆角胶囊 + 外圈第二道细描边，琥珀色
+     * - 天空声道 (TFL/TFR/TBL/TBR…)：小圆角“方片”，天空紫，形状上就和水平声道区分开
+     * - 发声/选中时：胶囊放大、背后柔光、外圈一道向外扩散的同形波纹；选中时实心填充并从头部中心引出射线
      */
     private void drawSpeakerFocusNodes(Canvas canvas, int spCount, float dp, float tSec,
             float headCx, float headCy, boolean backHalf) {
@@ -882,116 +935,80 @@ public final class HeadTrack3DView extends View {
             boolean isLfe = (sp.tier == ChannelLayout.TIER_LFE);
             boolean isHeight = (sp.tier == ChannelLayout.TIER_HEIGHT);
             int accent = isLfe ? colLfe : (isHeight ? colHeight : colBed);
-            PorterDuffColorFilter cf = energyFilter(isHeight ? 2 : 1, 1f);
 
-            // 0) 锁定声道时从人头中心引出清晰定向指示射线，一眼看清该声道空间矢量
+            // 胶囊尺寸（中心 = 声道位置），layoutBadges 已算好
+            labelPaint.setTextSize(spTextSize[i]);
+            Paint.FontMetrics fm = labelPaint.getFontMetrics();
+            badgeRect.set(spBadgeL[i], spBadgeT[i], spBadgeR[i], spBadgeB[i]);
+            float pillW = badgeRect.width(), pillH = badgeRect.height();
+            float corner = isHeight ? pillH * 0.30f : pillH * 0.5f;
+
+            // 点击热区：胶囊本身 + 10dp 容错
+            float slop = 10f * dp;
+            spHitL[i] = badgeRect.left - slop;
+            spHitT[i] = badgeRect.top - slop;
+            spHitR[i] = badgeRect.right + slop;
+            spHitB[i] = badgeRect.bottom + slop;
+
+            // 0) 选中：从人头中心引出射线，止于胶囊边缘
             if (sel) {
-                ringPaint.setStrokeWidth(1.6f * dp);
-                ringPaint.setColor(withAlpha(accent, 150));
-                canvas.drawLine(headCx, headCy, x, y, ringPaint);
-            }
-
-            // 1) 聚焦/选中态宽幅柔光晕 + 扩散声波涟漪环
-            if (eff > 0.16f || sel) {
-                float haloR = (sel ? 22f : 11f + 11f * eff) * dp * scale;
-                spritePaint.setColorFilter(cf);
-                spritePaint.setAlpha((int) (QuatMath.clamp(eff * (0.38f + 0.42f * depth01), 0f, 0.80f) * 255f));
-                tmpRect.set(x - haloR, y - haloR, x + haloR, y + haloR);
-                canvas.drawBitmap(spriteBokeh, null, tmpRect, spritePaint);
-
-                // 缓慢向外扩散的声学波纹环
-                float wave = (tSec * 0.9f + i * 0.23f) % 1f;
-                float rippleR = (5.5f + 2.5f * eff + wave * (sel ? 12f : 8.5f)) * dp * scale;
-                float rippleA = (1f - wave) * (1f - wave) * eff * (0.45f + 0.45f * depth01);
-                ringPaint.setStrokeWidth((1.1f + 0.5f * eff) * dp);
-                ringPaint.setColor(withAlpha(accent, (int) (rippleA * 255f)));
-                if (isHeight) {
-                    drawDiamond(canvas, x, y, rippleR, ringPaint);
-                } else {
-                    canvas.drawCircle(x, y, rippleR, ringPaint);
+                float dx = x - headCx, dy = y - headCy;
+                float len = (float) Math.hypot(dx, dy);
+                float stop = Math.min(pillW, pillH) * 0.5f;
+                if (len > stop + 1f) {
+                    float t = (len - stop) / len;
+                    ringPaint.setStrokeWidth(1.6f * dp);
+                    ringPaint.setColor(withAlpha(accent, 150));
+                    canvas.drawLine(headCx, headCy, headCx + dx * t, headCy + dy * t, ringPaint);
                 }
             }
 
-            // 2) 声道专属精密几何节点（始终清晰呈现，与圆点阵彻底区分）
-            float nodeR = (sel ? 7.2f : (4.8f + 2.2f * eff)) * dp * scale;
-            float coreR = (sel ? 3.5f : (2.2f + 1.1f * eff)) * dp * scale;
-            int nodeAlpha = (int) (QuatMath.clamp((focused ? 0.82f : 0.48f) + 0.26f * depth01, 0.36f, 1f) * 255f * dim);
+            // 1) 发声/选中：背后柔光 + 同形状向外扩散的波纹
+            if (eff > 0.16f || sel) {
+                float haloR = (sel ? 24f : 12f + 11f * eff) * dp * scale;
+                spritePaint.setColorFilter(energyFilter(isHeight ? 2 : 1, 1f));
+                spritePaint.setAlpha((int) (QuatMath.clamp(eff * (0.34f + 0.38f * depth01), 0f, 0.72f) * 255f));
+                tmpRect.set(x - haloR, y - haloR, x + haloR, y + haloR);
+                canvas.drawBitmap(spriteBokeh, null, tmpRect, spritePaint);
 
-            // 微半透明底衬，让锚点从背后密集点阵中干净浮出
-            fillPaint.setColor(withAlpha(colBg, (int) ((focused ? 215 : 165) * (0.65f + 0.35f * depth01) * dim)));
-            if (isHeight) {
-                drawDiamond(canvas, x, y, nodeR, fillPaint);
-            } else {
-                canvas.drawCircle(x, y, nodeR, fillPaint);
+                float wave = (tSec * 0.9f + i * 0.23f) % 1f;
+                float grow = wave * (sel ? 9f : 6.5f) * dp * scale;
+                float rippleA = (1f - wave) * (1f - wave) * eff * (0.45f + 0.45f * depth01);
+                ringPaint.setStrokeWidth((1.0f + 0.5f * eff) * dp);
+                ringPaint.setColor(withAlpha(accent, (int) (rippleA * 255f)));
+                tmpRect.set(badgeRect.left - grow, badgeRect.top - grow, badgeRect.right + grow, badgeRect.bottom + grow);
+                canvas.drawRoundRect(tmpRect, corner + grow, corner + grow, ringPaint);
             }
 
-            // 几何外框（水平=精密圆环，LFE=双层重低音环，天空=45° 菱形信标）
-            ringPaint.setStrokeWidth((sel ? 2.0f : (focused ? 1.65f : 1.25f)) * dp);
-            ringPaint.setColor(withAlpha(accent, nodeAlpha));
-            if (isHeight) {
-                drawDiamond(canvas, x, y, nodeR, ringPaint);
-            } else if (isLfe) {
-                canvas.drawCircle(x, y, nodeR, ringPaint);
-                ringPaint.setStrokeWidth(1.05f * dp);
-                ringPaint.setColor(withAlpha(accent, (int) (nodeAlpha * 0.62f)));
-                canvas.drawCircle(x, y, nodeR + 2.6f * dp * scale, ringPaint);
-            } else {
-                canvas.drawCircle(x, y, nodeR, ringPaint);
-            }
-
-            // 居中实心星核 + 聚焦时珍珠白高光点
-            fillPaint.setColor(withAlpha(accent, nodeAlpha));
-            if (isHeight) {
-                drawDiamond(canvas, x, y, coreR * 1.15f, fillPaint);
-            } else {
-                canvas.drawCircle(x, y, coreR, fillPaint);
-            }
-            if (focused) {
-                fillPaint.setColor(withAlpha(Color.WHITE, (int) (QuatMath.clamp(eff * 235f, 110f, 245f))));
-                canvas.drawCircle(x, y, coreR * 0.48f, fillPaint);
-            }
-
-            // 3) 磨砂胶囊声道标识（R / C / L / LFE / TFL ... 一目了然）
-            float textSize = (sel ? 10.6f : (focused ? 9.4f + 1.0f * eff : 8.3f)) * dp * (0.86f + 0.16f * depth01);
-            labelPaint.setTextSize(textSize);
-            float tw = labelPaint.measureText(sp.code);
-            float padX = (focused ? 5.5f : 4.0f) * dp;
-            float padY = (focused ? 2.4f : 1.6f) * dp;
-            Paint.FontMetrics fm = labelPaint.getFontMetrics();
-            float textH = fm.descent - fm.ascent;
-            float pillH = textH + padY * 2f;
-            float pillW = Math.max(pillH * 1.1f, tw + padX * 2f);
-            float gap = (isLfe ? nodeR + 4.8f * dp * scale : nodeR + 3.2f * dp * scale);
-            float pillBottom = y - gap;
-            float pillTop = pillBottom - pillH;
-            badgeRect.set(x - pillW * 0.5f, pillTop, x + pillW * 0.5f, pillBottom);
-
-            // 记录“锚点+胶囊”联合热区（含 10dp 容错），保证点击胶囊文字或圆环都能 100% 精准锁定
-            float slop = 10f * dp;
-            spHitL[i] = Math.min(badgeRect.left, x - nodeR) - slop;
-            spHitT[i] = badgeRect.top - slop;
-            spHitR[i] = Math.max(badgeRect.right, x + nodeR) + slop;
-            spHitB[i] = (y + nodeR) + slop;
-
-            // 胶囊背景与描边
+            // 2) 胶囊底色：不透明，盖住身后的点阵（半透明时，身后发亮的点会透出来，看着像压在胶囊上）
+            //    只有背面没发声的胶囊保留半透明，让它“退”到头模后面
             badgePaint.setStyle(Paint.Style.FILL);
+            int fillAlpha = (backHalf && !focused) ? (int) (225 * dim) : 255;
             if (sel) {
-                badgePaint.setColor(withAlpha(accent, 242));
+                badgePaint.setColor(blendColor(colBg, accent, 0.95f));
             } else if (focused) {
-                int pillFill = darkTheme ? blendColor(colBg, accent, 0.24f) : blendColor(Color.WHITE, accent, 0.11f);
-                badgePaint.setColor(withAlpha(pillFill, (int) (215 + 32 * depth01)));
+                int pillFill = darkTheme ? blendColor(colBg, accent, 0.26f) : blendColor(Color.WHITE, accent, 0.13f);
+                badgePaint.setColor(withAlpha(pillFill, fillAlpha));
             } else {
-                badgePaint.setColor(withAlpha(colBg, (int) ((135 + 65 * depth01) * dim)));
+                badgePaint.setColor(withAlpha(colBg, fillAlpha));
             }
-            canvas.drawRoundRect(badgeRect, pillH * 0.5f, pillH * 0.5f, badgePaint);
+            canvas.drawRoundRect(badgeRect, corner, corner, badgePaint);
 
+            // 3) 描边（LFE 外加第二道细描边）
             badgePaint.setStyle(Paint.Style.STROKE);
-            badgePaint.setStrokeWidth((focused ? 1.1f : 0.75f) * dp);
+            badgePaint.setStrokeWidth((sel ? 1.4f : (focused ? 1.3f : 0.9f)) * dp);
             badgePaint.setColor(withAlpha(sel ? Color.WHITE : accent,
-                    (int) ((sel ? 220 : (focused ? 175 : 88)) * (0.60f + 0.40f * depth01) * dim)));
-            canvas.drawRoundRect(badgeRect, pillH * 0.5f, pillH * 0.5f, badgePaint);
+                    (int) ((sel ? 220 : (focused ? 200 : 120)) * (0.60f + 0.40f * depth01) * dim)));
+            canvas.drawRoundRect(badgeRect, corner, corner, badgePaint);
+            if (isLfe) {
+                float o = 2.4f * dp * scale;
+                tmpRect.set(badgeRect.left - o, badgeRect.top - o, badgeRect.right + o, badgeRect.bottom + o);
+                badgePaint.setStrokeWidth(0.8f * dp);
+                badgePaint.setColor(withAlpha(accent, (int) ((focused ? 140 : 80) * (0.60f + 0.40f * depth01) * dim)));
+                canvas.drawRoundRect(tmpRect, corner + o, corner + o, badgePaint);
+            }
 
-            // 胶囊文字
+            // 4) 文字
             int textCol;
             int textAlpha;
             if (sel) {
@@ -999,25 +1016,15 @@ public final class HeadTrack3DView extends View {
                 textAlpha = 255;
             } else if (focused) {
                 textCol = blendColor(colOnSurface, accent, darkTheme ? 0.45f : 0.65f);
-                textAlpha = (int) (215 + 40 * depth01);
+                textAlpha = (int) (220 + 35 * depth01);
             } else {
-                textCol = blendColor(colOnSurfaceVariant, accent, 0.28f);
-                textAlpha = (int) ((145 + 75 * depth01) * dim);
+                textCol = blendColor(colOnSurfaceVariant, accent, 0.30f);
+                textAlpha = (int) ((160 + 70 * depth01) * dim);
             }
             labelPaint.setColor(withAlpha(textCol, textAlpha));
-            float baseline = (pillTop + pillBottom - fm.ascent - fm.descent) * 0.5f;
+            float baseline = y - (fm.ascent + fm.descent) * 0.5f;
             canvas.drawText(sp.code, x, baseline, labelPaint);
         }
-    }
-
-    private void drawDiamond(Canvas canvas, float cx, float cy, float r, Paint paint) {
-        diamondPath.reset();
-        diamondPath.moveTo(cx, cy - r);
-        diamondPath.lineTo(cx + r, cy);
-        diamondPath.lineTo(cx, cy + r);
-        diamondPath.lineTo(cx - r, cy);
-        diamondPath.close();
-        canvas.drawPath(diamondPath, paint);
     }
 
     /** 渲染半透明磨砂材质标准椭圆灰人头 + 垂直利落 TWS 耳机（整体刚体干净仰俯/转头，不扭曲颈部）。 */
