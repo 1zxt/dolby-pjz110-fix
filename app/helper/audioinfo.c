@@ -1,6 +1,6 @@
 // 给杜比 App 的“音频信息”通知提供系统状态。以 root 运行，一问一答，平时睡着不耗电。
 // 只回答杜比 App 自己（按连接方的 uid 认人）；只会做下面这几件固定的事，不接受任意命令：
-//   flinger / codecs / extractor / bluetooth   系统音频状态（后三个只挑需要的几行）
+//   flinger / codecs / extractor / bluetooth / spatial / headpose  系统音频、空间音频与头部姿态状态
 //   files <进程>                               该应用和系统播放服务在公共存储里开着的音频文件（只给编号，不给名字）
 //   open <进程> <描述符> <编号>                 把其中一个文件以只读方式交给 App 去认格式
 //   quiet                                      关掉“杜比后台服务”那条通知
@@ -178,6 +178,115 @@ static void bluetooth(int s) {
     free(b);
 }
 
+static void spatial(int s) {
+    size_t n;
+    char *b = dumpsys("media.audio_policy", &n);
+    if (!b) return;
+    char *p = strstr(b, "Spatializer:");
+    for (int i = 0; p && *p && i < 24; i++) {
+        char *e = strchr(p, '\n');
+        if (e) *e = 0;
+        if (strstr(p, "CommandLog") || strstr(p, "SpatializerPoseController")) {
+            p = e ? e + 1 : NULL;
+            break;
+        }
+        send_text(s, p);
+        send_text(s, "\n");
+        p = e ? e + 1 : NULL;
+    }
+    // 顺带提取自动回正阈值与最近一次系统 recenter Head 时间戳，保持模型与系统声场严格同步
+    char last_recenter[192] = "";
+    int in_recenter = 0;
+    while (p && *p) {
+        char *e = strchr(p, '\n');
+        if (e) *e = 0;
+        if (strstr(p, "IAudioPolicyService")) break;
+        if (strstr(p, "autoRecenterWindowDuration:") || strstr(p, "autoRecenterRotationalThreshold:")) {
+            send_text(s, p);
+            send_text(s, "\n");
+        } else if (strstr(p, "ReCenterHistory:")) {
+            in_recenter = 1;
+        } else if (in_recenter) {
+            if (strstr(p, "SensorPoseProvider:") || strstr(p, "Pose (")) {
+                in_recenter = 0;
+            } else if (strstr(p, "recenter Head")) {
+                const char *t = p;
+                while (*t == ' ' || *t == '\t') t++;
+                snprintf(last_recenter, sizeof last_recenter, "%s", t);
+            }
+        }
+        p = e ? e + 1 : NULL;
+    }
+    if (last_recenter[0]) {
+        send_text(s, "LastRecenterHead: ");
+        send_text(s, last_recenter);
+        send_text(s, "\n");
+    }
+    free(b);
+}
+
+static void headpose(int s) {
+    size_t n;
+    char *b = dumpsys("sensorservice", &n);
+    if (!b) return;
+    // 1) 找到 type: android.sensor.head_tracker(37) 那一行，提取传感器名字
+    char name[128] = "";
+    char *ht = strstr(b, "android.sensor.head_tracker(37)");
+    if (ht) {
+        char *ls = ht;
+        while (ls > b && ls[-1] != '\n') ls--;
+        char *rp = strchr(ls, ')');
+        char *bar = strchr(ls, '|');
+        if (rp && bar && rp < bar) {
+            rp++;
+            while (rp < bar && (*rp == ' ' || *rp == '\t')) rp++;
+            while (bar > rp && (bar[-1] == ' ' || bar[-1] == '\t')) bar--;
+            size_t len = (size_t)(bar - rp);
+            if (len > 0 && len < sizeof name) {
+                memcpy(name, rp, len);
+                name[len] = 0;
+            }
+        }
+    }
+    if (!name[0]) { free(b); return; }
+    char line[256];
+    snprintf(line, sizeof line, "name=%s\n", name);
+    send_text(s, line);
+
+    // 2) 找到 "<name>: last " 区块，取最后一条事件（最新时间戳）
+    char hdr[160];
+    snprintf(hdr, sizeof hdr, "%s: last ", name);
+    char *sec = strstr(b, hdr);
+    if (sec) {
+        char *p = strchr(sec, '\n');
+        char *last = NULL;
+        for (int i = 0; p && *p && i < 24; i++) {
+            p++;
+            if (*p != ' ' && *p != '\t') break;
+            char *e = strchr(p, '\n');
+            if (strstr(p, "ts=") && strchr(p, ')')) last = p;
+            p = e;
+        }
+        if (last) {
+            char *e = strchr(last, '\n');
+            if (e) *e = 0;
+            char *ts = strstr(last, "ts=");
+            char *rp = strchr(last, ')');
+            double tsv = ts ? strtod(ts + 3, NULL) : 0.0;
+            if (rp) {
+                float v[6] = {0};
+                if (sscanf(rp + 1, " %f , %f , %f , %f , %f , %f",
+                           &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) >= 3) {
+                    snprintf(line, sizeof line, "pose=%.6f %.4f %.4f %.4f %.4f %.4f %.4f\n",
+                             tsv, v[0], v[1], v[2], v[3], v[4], v[5]);
+                    send_text(s, line);
+                }
+            }
+        }
+    }
+    free(b);
+}
+
 static int audio_name(const char *path) {
     static const char *ext[] = {"flac", "mp3", "m4a", "m4b", "mp4", "mkv", "mka", "webm", "mov", "ts", "m2ts", "wav", "wave", "ec3", "eac3",
         "ac3", "ac4", "ogg", "oga", "opus", "aac", "ape", "dsf", "dff", "wv", "tta", "aif", "aiff", "caf", "alac", "wma", "mlp", "thd", "dts", "mp2", "amr", NULL};
@@ -243,6 +352,61 @@ static void give_file(int s, int pid, int fd, unsigned long long ino) {
     close(f);
 }
 
+static pid_t bridge_pid = 0;
+
+static void reap_bridge(int kill_old) {
+    if (bridge_pid <= 0) return;
+    if (waitpid(bridge_pid, NULL, WNOHANG) > 0) {
+        bridge_pid = 0;
+        return;
+    }
+    if (kill_old) {
+        kill(bridge_pid, SIGTERM);
+        for (int i = 0; i < 20; i++) {
+            if (waitpid(bridge_pid, NULL, WNOHANG) > 0) {
+                bridge_pid = 0;
+                return;
+            }
+            struct timespec ts = {0, 20000000};
+            nanosleep(&ts, NULL);
+        }
+        kill(bridge_pid, SIGKILL);
+        waitpid(bridge_pid, NULL, 0);
+        bridge_pid = 0;
+    }
+}
+
+static void spatial_bridge(int s) {
+    reap_bridge(1);
+    pid_t p = fork();
+    if (p < 0) return;
+    if (p == 0) {
+        struct timeval z = {0, 0};
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &z, sizeof z);
+        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &z, sizeof z);
+        int devnull = open("/dev/null", O_RDWR);
+        dup2(s, STDIN_FILENO);
+        dup2(s, STDOUT_FILENO);
+        if (devnull >= 0) {
+            dup2(devnull, STDERR_FILENO);
+            close(devnull);
+        }
+        close(s);
+        char cp[512];
+        snprintf(cp, sizeof cp, "CLASSPATH=%s", dex);
+        char *argv[] = {APP_PROCESS, "/system/bin", "org.lunaris.dolby.info.SpatialBridge", NULL};
+        extern char **environ;
+        char *env[64];
+        int n = 0;
+        for (char **e = environ; *e && n < 62; e++) if (strncmp(*e, "CLASSPATH=", 10)) env[n++] = *e;
+        env[n++] = cp;
+        env[n] = NULL;
+        execve(argv[0], argv, env);
+        _exit(127);
+    }
+    bridge_pid = p;
+}
+
 static void quiet(int s, unsigned uid) {
     char cp[512], id[16];
     snprintf(cp, sizeof cp, "CLASSPATH=%s", dex);
@@ -287,6 +451,9 @@ static void serve(int s) {
     else if (!strcmp(q, "codecs")) codecs(s);
     else if (!strcmp(q, "extractor")) extractor(s);
     else if (!strcmp(q, "bluetooth")) bluetooth(s);
+    else if (!strcmp(q, "spatial")) spatial(s);
+    else if (!strcmp(q, "headpose")) headpose(s);
+    else if (!strcmp(q, "spatial_bridge")) spatial_bridge(s);
     else if (!strcmp(q, "quiet")) quiet(s, who.uid);
     else if (sscanf(q, "files %d%c", &pid, &end) == 1) {
         list_files(s, pid);
@@ -308,6 +475,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     for (;;) {
+        reap_bridge(0);
         int s = accept4(l, NULL, NULL, SOCK_CLOEXEC);
         if (s < 0) {
             if (errno == EINTR || errno == ECONNABORTED) continue;

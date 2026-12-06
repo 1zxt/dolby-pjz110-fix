@@ -11,18 +11,18 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** 向模块的后台小程序（audioinfo）要系统音频状态。每次一问一答。 */
-final class InfoClient {
+public final class InfoClient {
     private static final String NAME = "dolby_pjz110_audioinfo";
     private static final int MAX = 2 << 20;
 
     private InfoClient() {}
 
-    static final class Answer {
-        String text = "";
-        FileDescriptor file;     // 只有问“打开的音频文件”时才有
+    public static final class Answer {
+        public String text = "";
+        public FileDescriptor file;     // 只有问“打开的音频文件”时才有
     }
 
-    static Answer ask(String request) throws IOException {
+    public static Answer ask(String request) throws IOException {
         Answer a = new Answer();
         try (LocalSocket s = new LocalSocket(LocalSocket.SOCKET_STREAM)) {
             s.connect(new LocalSocketAddress(NAME, LocalSocketAddress.Namespace.ABSTRACT));
@@ -48,7 +48,21 @@ final class InfoClient {
         return a;
     }
 
-    static void close(FileDescriptor f) {
+    /** 打开全双工流式命令（如 spatial_bridge），调用方负责关闭返回的 LocalSocket。 */
+    public static LocalSocket openStream(String command) throws IOException {
+        LocalSocket s = new LocalSocket(LocalSocket.SOCKET_STREAM);
+        try {
+            s.connect(new LocalSocketAddress(NAME, LocalSocketAddress.Namespace.ABSTRACT));
+            s.getOutputStream().write((command + "\n").getBytes(StandardCharsets.US_ASCII));
+            s.getOutputStream().flush();
+            return s;
+        } catch (IOException e) {
+            try { s.close(); } catch (IOException ignored) {}
+            throw e;
+        }
+    }
+
+    public static void close(FileDescriptor f) {
         if (f == null) return;
         try { android.system.Os.close(f); } catch (Exception ignored) { }
     }

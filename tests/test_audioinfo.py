@@ -11,6 +11,8 @@ case "$3" in
   media.resource_manager) printf '    Pid: 1\\n        Name: c2.dolby.ac4.decoder\\n  Events logs (most recent at top):\\n secret\\n' ;;
   media.extractor) printf 'Available\\nRecent extractors, most recent first:\\n  12-03: MPEG4Extractor for mime NULL, source X(fd(/mnt/My Song, pid 9.m4a)), pid 3588: active\\n    track {mime: (char*) audio/eac3} : active\\n' ;;
   bluetooth_manager) printf 'private 11:22\\n a\\000b\\n  x mCodecConfig: {codecName:LDAC}\\n' ;;
+  media.audio_policy) printf 'Other\\n Spatializer:\\n  mLevel: MULTICHANNEL\\n  Desired: WORLD_RELATIVE, Actual RELATIVE_WORLD\\n  CommandLog:\\n  secret\\n  SpatializerPoseController:\\n    autoRecenterWindowDuration: 6000.0000 ms\\n    autoRecenterRotationalThreshold: 0.183260 radians\\n   ReCenterHistory:\\n    12-06 13:29:13.117 recenter Head from calculate: head movement\\n    12-06 13:30:12.780 recenter Head from calculate: head movement\\n   SensorPoseProvider:\\n' ;;
+  sensorservice) printf '0x01000002) Test Buds  | BT | type: android.sensor.head_tracker(37) | perm: n/a\\nTest Buds: last 2 events\\n\t 1 (ts=10.1, wall=12:00:00) 0.10, 0.20, 0.30, 0.00, 0.00, 0.00,\\n\t 2 (ts=10.2, wall=12:00:01) -0.15, -0.69, -2.95, 0.11, 0.12, 0.19,\\nOther\\n' ;;
   slow) sleep 30 ;;
 esac
 """)
@@ -65,6 +67,9 @@ try:
     ok('解码器：不带历史', ask('codecs')[0] == b'    Pid: 1\n        Name: c2.dolby.ac4.decoder\n  ')
     d = ask('extractor')[0].decode(); ok('拆文件：去掉文件名，保留进程号', 'Song' not in d and ', pid 3588: active' in d and 'audio/eac3' in d and d.startswith('mediaserver 0\n'))
     ok('蓝牙：只要编码那一行，前面夹着空字符也读得到', ask('bluetooth')[0] == b'mCodecConfig: {codecName:LDAC}\n')
+    sp = ask('spatial')[0].decode(); ok('空间音频：提取 Spatializer 头与自动回正信息，不带日志', 'Desired: WORLD_RELATIVE' in sp and 'secret' not in sp and 'autoRecenterWindowDuration: 6000' in sp and 'LastRecenterHead: 12-06 13:30:12.780' in sp)
+    hp = ask('headpose')[0].decode(); ok('头部姿态：提取最新一条头追事件', 'name=Test Buds\n' in hp and 'pose=10.200000 -0.1500 -0.6900 -2.9500' in hp)
+    sb = ask('spatial_bridge')[0].decode(); ok('空间音频原生桥：通过 app_process 拉起 SpatialBridge', sb == 'ok /m/quiet.dex /system/bin org.lunaris.dolby.info.SpatialBridge\n')
     ok('关通知：固定命令', ask('quiet')[0].decode() == 'ok CLASSPATH_X'.replace('CLASSPATH_X', '/m/quiet.dex /system/bin org.lunaris.dolby.info.QuietChannel %d\n' % os.getuid()))
     ls = sorted(ask('files %d' % os.getpid())[0].decode().split('\n')[:-1])
     ok('列文件：只有公共存储里的两个音频文件', len(ls) == 2 and not any('flac' in l for l in ls))

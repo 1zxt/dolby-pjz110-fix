@@ -1,0 +1,1158 @@
+package org.lunaris.dolby.headtrack;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
+import android.graphics.RadialGradient;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.os.SystemClock;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
+import android.view.View;
+import java.util.List;
+
+/**
+ * 双层斐波那契球面点阵（内实外虚）+ 声源定向高亮（Sound-Reactive Glow）+ 半透明磨砂标准椭圆人头（垂直 TWS 耳机）。
+ * - 整洁有序的斐波那契球面双层结构（内实 240 点 + 外虚 180 点），平时全部保持暗灰微光不杂乱
+ * - 声源发声/播放时，对应声道区域的球面点阵向外微幅凸起并泛起三层渐变光，一眼看懂声音方位
+ * - 默认头部固定锁定、点阵随头转动；支持底部开关反切为“声场固定、头模转动”
+ */
+public final class HeadTrack3DView extends View {
+    public static final int CAM_PORTRAIT_34 = 0; // 3/4 正前立体视角
+    public static final int CAM_STAGE_BACK = 1;  // 后上听音位
+    public static final int CAM_TOP_RADAR = 2;   // 顶视声场雷达
+
+    public interface Listener {
+        void onSimEulerChanged(float yawDeg, float pitchDeg, float rollDeg);
+        void onSpeakerSelected(ChannelLayout.Speaker speaker);
+    }
+
+    private static final int INNER_DOTS = 240; // 内实层斐波那契点
+    private static final int OUTER_DOTS = 180; // 外虚层斐波那契点
+    private static final int TOTAL_DOTS = INNER_DOTS + OUTER_DOTS;
+    private static final float R_INNER = 1.64f;
+    private static final float R_OUTER = 1.98f;
+
+    private final HeadMesh mesh = HeadMesh.create();
+    private final Paint meshPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint spritePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint badgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF tmpRect = new RectF();
+    private final RectF badgeRect = new RectF();
+    private final Path diamondPath = new Path();
+
+    // 预烘焙高斯发光贴图（紧致星核 + 景深柔雾散焦）
+    private final Bitmap spriteSharp;
+    private final Bitmap spriteBokeh;
+
+    // 预分配每帧头模缓冲（零 GC 分配）
+    private final float[] vCamX, vCamY, vCamZ;
+    private final float[] vScrX, vScrY;
+    private final int[] vFrontColor, vBackColor;
+    private final int[] frontTri, backTri;
+    private final float[] frontZ, backZ;
+    private final float[] drawVerts;
+    private final int[] drawColors;
+
+    // 预生成双层斐波那契球面单位方向
+    private final float[] dotUX = new float[TOTAL_DOTS];
+    private final float[] dotUY = new float[TOTAL_DOTS];
+    private final float[] dotUZ = new float[TOTAL_DOTS];
+    private final boolean[] dotOuter = new boolean[TOTAL_DOTS];
+    private final float[] dotSX = new float[TOTAL_DOTS];
+    private final float[] dotSY = new float[TOTAL_DOTS];
+    private final float[] dotCZ = new float[TOTAL_DOTS];
+    private final float[] dotEnergy = new float[TOTAL_DOTS];
+    private final int[] dotAccent = new int[TOTAL_DOTS]; // 0 暗灰, 1 水平主声源渐变, 2 天空声源渐变
+    private final int[] dotOrder = new int[TOTAL_DOTS];
+
+    // 姿态与相机状态
+    private final float[] headQ = new float[] { 1f, 0f, 0f, 0f };
+    private final float[] renderQ = new float[] { 1f, 0f, 0f, 0f };
+    private final float[] headMat = new float[9];
+    private final float[] stageMat = new float[9];
+    private final float[] headToStageMat = new float[9];
+    private final float[] camMat = new float[9];
+    private final float[] tmpQ = new float[4];
+
+    private int cameraPreset = CAM_PORTRAIT_34;
+    private float curCamYaw = 152f, curCamPitch = 14f;
+    private float userCamYawOff = 0f, userCamPitchOff = 0f;
+    private boolean headLockedView = true; // 默认：头部固定锁定，点阵随头转动
+    private boolean simMode = false;
+    private boolean autoDemo = false;
+    private boolean audioPlaying = false;
+    private boolean active = false;
+    private float simYaw = 0f, simPitch = 0f, simRoll = 0f;
+    private long demoStartMs = 0L;
+
+    // 声道状态与每声道实时发声强度（Sound-Reactive Envelope）
+    private List<ChannelLayout.Speaker> speakers = ChannelLayout.fromMask(0L);
+    private final float[] spScrX = new float[20];
+    private final float[] spScrY = new float[20];
+    private final float[] spCamZ = new float[20];
+    private final float[] spLevel = new float[20]; // 0..1 当前声道发声激励强度
+    private final float[] spHitL = new float[20];
+    private final float[] spHitT = new float[20];
+    private final float[] spHitR = new float[20];
+    private final float[] spHitB = new float[20];
+    private final float[] curEulerDeg = new float[3];
+    private final int[] spOrder = new int[20];
+    private int lastSpCount = 0;
+    private long selectedSpeakerBit = 0L;
+
+    // Material You 协调色板
+    private int colBg = 0xFF1E1F24;
+    private int colPrimary = 0xFFAAC7FF;
+    private int colOnPrimary = 0xFF0A305F;
+    private int colPrimaryContainer = 0xFF284777;
+    private int colTertiary = 0xFFDDBCE0;
+    private int colSurfaceHighest = 0xFF35363C;
+    private int colOnSurface = 0xFFE3E2E6;
+    private int colOnSurfaceVariant = 0xFFC4C6D0;
+    private int colOutline = 0xFF44474F;
+    private boolean darkTheme = true;
+
+    // 渐变光色板缓存（暗灰微光 -> 中过渡渐变 -> 主色亮光 -> 珍珠白高光核）
+    private PorterDuffColorFilter cfDarkGray, cfBedMid, cfBedBright, cfHeightMid, cfHeightBright, cfCoreWhite;
+    private int cachedW, cachedH;
+    private RadialGradient bgGlow;
+
+    // 触控状态
+    private float downX, downY, lastX, lastY;
+    private boolean dragging;
+    private long lastTapMs;
+    private Listener listener;
+
+    private final Runnable ticker = new Runnable() {
+        @Override public void run() {
+            if (!active) return;
+            invalidate();
+            postOnAnimation(this);
+        }
+    };
+
+    public HeadTrack3DView(Context context) {
+        super(context);
+        int vc = mesh.vertexCount;
+        int tc = mesh.triCount;
+        vCamX = new float[vc];
+        vCamY = new float[vc];
+        vCamZ = new float[vc];
+        vScrX = new float[vc];
+        vScrY = new float[vc];
+        vFrontColor = new int[vc];
+        vBackColor = new int[vc];
+        frontTri = new int[tc];
+        backTri = new int[tc];
+        frontZ = new float[tc];
+        backZ = new float[tc];
+        drawVerts = new float[tc * 6];
+        drawColors = new int[tc * 3];
+
+        spriteSharp = bakeGlowSprite(64, false);
+        spriteBokeh = bakeGlowSprite(64, true);
+        buildDualFibonacciSphere();
+        rebuildColorFilters();
+
+        meshPaint.setStyle(Paint.Style.FILL);
+        fillPaint.setStyle(Paint.Style.FILL);
+        ringPaint.setStyle(Paint.Style.STROKE);
+        ringPaint.setStrokeCap(Paint.Cap.ROUND);
+        ringPaint.setStrokeJoin(Paint.Join.ROUND);
+        labelPaint.setTextAlign(Paint.Align.CENTER);
+        labelPaint.setFakeBoldText(true);
+    }
+
+    private static Bitmap bakeGlowSprite(int size, boolean bokeh) {
+        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        int[] px = new int[size * size];
+        float half = (size - 1) * 0.5f;
+        for (int y = 0; y < size; y++) {
+            float dy = (y - half) / half;
+            for (int x = 0; x < size; x++) {
+                float dx = (x - half) / half;
+                float r2 = dx * dx + dy * dy;
+                if (r2 >= 1f) {
+                    px[y * size + x] = 0;
+                    continue;
+                }
+                float r = (float) Math.sqrt(r2);
+                float a;
+                if (bokeh) {
+                    float s = 1f - r;
+                    a = (float) Math.exp(-r2 * 3.8f) * s * s * 0.94f;
+                } else {
+                    float core = (float) Math.exp(-r2 * 14.5f);
+                    float halo = (float) Math.exp(-r2 * 4.4f) * 0.42f;
+                    float edge = QuatMath.clamp(1f - r, 0f, 1f);
+                    a = QuatMath.clamp((core + halo) * (float) Math.pow(edge, 0.55), 0f, 1f);
+                }
+                int ai = Math.max(0, Math.min(255, (int) (a * 255f + 0.5f)));
+                px[y * size + x] = (ai << 24) | 0x00FFFFFF;
+            }
+        }
+        bmp.setPixels(px, 0, size, 0, 0, size, size);
+        return bmp;
+    }
+
+    private void buildDualFibonacciSphere() {
+        final double goldenAngle = Math.PI * (3.0 - Math.sqrt(5.0));
+        for (int i = 0; i < INNER_DOTS; i++) {
+            double y = 1.0 - 2.0 * (i + 0.5) / INNER_DOTS;
+            double rad = Math.sqrt(Math.max(0.0, 1.0 - y * y));
+            double theta = goldenAngle * i;
+            dotUX[i] = (float) (Math.cos(theta) * rad);
+            dotUY[i] = (float) y;
+            dotUZ[i] = (float) (Math.sin(theta) * rad);
+            dotOuter[i] = false;
+        }
+        for (int i = 0; i < OUTER_DOTS; i++) {
+            int idx = INNER_DOTS + i;
+            double y = 1.0 - 2.0 * (i + 0.5) / OUTER_DOTS;
+            double rad = Math.sqrt(Math.max(0.0, 1.0 - y * y));
+            double theta = goldenAngle * i + 1.18;
+            dotUX[idx] = (float) (Math.cos(theta) * rad);
+            dotUY[idx] = (float) y;
+            dotUZ[idx] = (float) (Math.sin(theta) * rad);
+            dotOuter[idx] = true;
+        }
+    }
+
+    private void rebuildColorFilters() {
+        // 未发声点阵：清晰可辨的冷灰石板微光（浅色/深色背景均清楚呈现双层球面网格，又不抢高亮声源）
+        int darkGray = darkTheme ? 0xFF8C97AE : 0xFF4B5569;
+        // 水平主声源渐变：清透冰青 -> 饱满主色亮蓝
+        int bedBright = darkTheme
+                ? blendColor(colPrimary, 0xFF88CCFF, 0.48f)
+                : blendColor(colPrimary, 0xFF2858C8, 0.45f);
+        int bedMid = darkTheme
+                ? blendColor(darkGray, bedBright, 0.62f)
+                : blendColor(0xFF4C86D8, bedBright, 0.55f);
+        // 天空声源渐变：柔和紫雾 -> 莹亮紫青
+        int heightBright = darkTheme
+                ? blendColor(colTertiary, 0xFFD9B8FF, 0.50f)
+                : blendColor(colTertiary, 0xFF7A48C4, 0.48f);
+        int heightMid = darkTheme
+                ? blendColor(darkGray, heightBright, 0.62f)
+                : blendColor(0xFF8C6CC8, heightBright, 0.55f);
+
+        cfDarkGray = new PorterDuffColorFilter(darkGray, PorterDuff.Mode.SRC_IN);
+        cfBedMid = new PorterDuffColorFilter(bedMid, PorterDuff.Mode.SRC_IN);
+        cfBedBright = new PorterDuffColorFilter(bedBright, PorterDuff.Mode.SRC_IN);
+        cfHeightMid = new PorterDuffColorFilter(heightMid, PorterDuff.Mode.SRC_IN);
+        cfHeightBright = new PorterDuffColorFilter(heightBright, PorterDuff.Mode.SRC_IN);
+        cfCoreWhite = new PorterDuffColorFilter(darkTheme ? 0xFFF7FBFF : 0xFFFFFFFF, PorterDuff.Mode.SRC_IN);
+    }
+
+    public void setListener(Listener l) {
+        this.listener = l;
+    }
+
+    public void setPalette(int bg, int primary, int onPrimary, int primaryContainer,
+            int tertiary, int surfaceHighest, int onSurface, int onSurfaceVariant,
+            int outline, boolean dark) {
+        boolean changed = (this.colPrimary != primary || this.colTertiary != tertiary
+                || this.colBg != bg || this.darkTheme != dark);
+        this.colBg = bg;
+        this.colPrimary = primary;
+        this.colOnPrimary = onPrimary;
+        this.colPrimaryContainer = primaryContainer;
+        this.colTertiary = tertiary;
+        this.colSurfaceHighest = surfaceHighest;
+        this.colOnSurface = onSurface;
+        this.colOnSurfaceVariant = onSurfaceVariant;
+        this.colOutline = outline;
+        this.darkTheme = dark;
+        if (changed) {
+            bgGlow = null;
+            rebuildColorFilters();
+        }
+        invalidate();
+    }
+
+    public void setHeadQuaternion(float w, float x, float y, float z) {
+        if (simMode || autoDemo) return;
+        headQ[0] = w; headQ[1] = x; headQ[2] = y; headQ[3] = z;
+        QuatMath.normalize(headQ);
+    }
+
+    public void setSimEuler(float yawDeg, float pitchDeg, float rollDeg) {
+        this.simYaw = yawDeg;
+        this.simPitch = pitchDeg;
+        this.simRoll = rollDeg;
+        if (simMode && !autoDemo) {
+            QuatMath.fromEulerDeg(simYaw, simPitch, simRoll, headQ);
+            invalidate();
+        }
+    }
+
+    public void setModes(boolean sim, boolean demo, int camPreset, boolean headLocked) {
+        boolean demoJustOn = demo && !this.autoDemo;
+        this.simMode = sim;
+        this.autoDemo = demo;
+        if (this.cameraPreset != camPreset) {
+            this.cameraPreset = camPreset;
+            this.userCamYawOff = 0f;
+            this.userCamPitchOff = 0f;
+        }
+        this.headLockedView = headLocked;
+        if (demoJustOn) demoStartMs = SystemClock.uptimeMillis();
+        if (sim && !demo) {
+            QuatMath.fromEulerDeg(simYaw, simPitch, simRoll, headQ);
+        }
+        invalidate();
+    }
+
+    public void setAudioPlaying(boolean playing) {
+        this.audioPlaying = playing;
+        invalidate();
+    }
+
+    public void setChannelMask(long mask) {
+        this.speakers = ChannelLayout.fromMask(mask);
+        invalidate();
+    }
+
+    public void setActive(boolean on) {
+        if (this.active == on) return;
+        this.active = on;
+        removeCallbacks(ticker);
+        if (on) {
+            if (autoDemo && demoStartMs == 0L) demoStartMs = SystemClock.uptimeMillis();
+            postOnAnimation(ticker);
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        setActive(false);
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        float x = e.getX(), y = e.getY();
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                downX = lastX = x;
+                downY = lastY = y;
+                dragging = false;
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                return true;
+            case MotionEvent.ACTION_MOVE: {
+                float dx = x - lastX;
+                float dy = y - lastY;
+                float dist = (float) Math.hypot(x - downX, y - downY);
+                if (dist > 8f * getResources().getDisplayMetrics().density) {
+                    dragging = true;
+                }
+                if (dragging) {
+                    if (simMode && !autoDemo) {
+                        // 在头部锁定模式下，左右滑动让球面点阵自然跟手指方向转动，直觉一致
+                        float sign = headLockedView
+                                ? ((cameraPreset == CAM_PORTRAIT_34) ? -1f : 1f)
+                                : ((cameraPreset == CAM_PORTRAIT_34) ? 1f : -1f);
+                        simYaw = wrap180(simYaw + sign * dx * 0.42f);
+                        simPitch = QuatMath.clamp(simPitch - dy * 0.34f, -45f, 45f);
+                        simRoll = QuatMath.clamp(simYaw * -0.05f, -15f, 15f);
+                        QuatMath.fromEulerDeg(simYaw, simPitch, simRoll, headQ);
+                        if (listener != null) listener.onSimEulerChanged(simYaw, simPitch, simRoll);
+                    } else {
+                        userCamYawOff = wrap180(userCamYawOff + dx * 0.45f);
+                        userCamPitchOff = QuatMath.clamp(userCamPitchOff + dy * 0.35f, -35f, 55f);
+                    }
+                    invalidate();
+                }
+                lastX = x;
+                lastY = y;
+                return true;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+                if (!dragging && e.getActionMasked() == MotionEvent.ACTION_UP) {
+                    long now = SystemClock.uptimeMillis();
+                    if (now - lastTapMs < 280L) {
+                        userCamYawOff = 0f;
+                        userCamPitchOff = 0f;
+                        if (simMode && !autoDemo) {
+                            simYaw = 0f; simPitch = 0f; simRoll = 0f;
+                            QuatMath.identity(headQ);
+                            if (listener != null) listener.onSimEulerChanged(0f, 0f, 0f);
+                        }
+                    } else {
+                        hitTestSpeaker(x, y);
+                    }
+                    lastTapMs = now;
+                    invalidate();
+                }
+                return true;
+        }
+        return super.onTouchEvent(e);
+    }
+
+    private void hitTestSpeaker(float tx, float ty) {
+        float dp = getResources().getDisplayMetrics().density;
+        int n = Math.min(lastSpCount, Math.min(speakers.size(), spScrX.length));
+        ChannelLayout.Speaker hit = null;
+
+        // 1) 优先按从近到远顺序命中真实“锚点+胶囊标签”完整点击区域（点击胶囊或圆环都能精准触发）
+        for (int k = n - 1; k >= 0; k--) {
+            int i = spOrder[k];
+            ChannelLayout.Speaker sp = speakers.get(i);
+            if (!sp.active) continue;
+            if (tx >= spHitL[i] && tx <= spHitR[i] && ty >= spHitT[i] && ty <= spHitB[i]) {
+                hit = sp;
+                break;
+            }
+        }
+
+        // 2) 兜底：若略微偏出胶囊边缘，按 38dp 半径就近吸附
+        if (hit == null) {
+            float bestD = 38f * dp;
+            for (int k = n - 1; k >= 0; k--) {
+                int i = spOrder[k];
+                ChannelLayout.Speaker sp = speakers.get(i);
+                if (!sp.active) continue;
+                float mx = 0.5f * (spHitL[i] + spHitR[i]);
+                float my = 0.5f * (spHitT[i] + spHitB[i]);
+                float d = (float) Math.hypot(tx - mx, ty - my);
+                if (d < bestD) {
+                    bestD = d;
+                    hit = sp;
+                }
+            }
+        }
+
+        if (hit != null) {
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            selectedSpeakerBit = (selectedSpeakerBit == hit.bit) ? 0L : hit.bit;
+            if (listener != null) listener.onSpeakerSelected(selectedSpeakerBit == 0L ? null : hit);
+        } else if (selectedSpeakerBit != 0L) {
+            selectedSpeakerBit = 0L;
+            if (listener != null) listener.onSpeakerSelected(null);
+        }
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        int w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) return;
+        float dp = getResources().getDisplayMetrics().density;
+        float cx = w * 0.5f;
+        float cy = h * 0.51f;
+        float minDim = Math.min(w, h);
+        float tSec = SystemClock.uptimeMillis() * 0.001f;
+
+        // 1) 自动环视演示动画（平滑大角度左右环视 + 柔和仰俯，联动耳机听感时声场移动层次极清晰）
+        if (autoDemo) {
+            float t = (SystemClock.uptimeMillis() - demoStartMs) * 0.001f;
+            float yDeg = 82f * (float) Math.sin(t * 0.72f) + 12f * (float) Math.sin(t * 1.44f);
+            float pDeg = 15f * (float) Math.sin(t * 0.54f + 0.6f);
+            float rDeg = -7f * (float) Math.sin(t * 0.72f + 0.35f);
+            simYaw = yDeg; simPitch = pDeg; simRoll = rDeg;
+            QuatMath.fromEulerDeg(yDeg, pDeg, rDeg, headQ);
+            if (listener != null) listener.onSimEulerChanged(yDeg, pDeg, rDeg);
+        }
+
+        // 2) 相机预设平滑过渡
+        float tgtYaw, tgtPitch;
+        if (cameraPreset == CAM_STAGE_BACK) {
+            tgtYaw = 0f; tgtPitch = 28f;
+        } else if (cameraPreset == CAM_TOP_RADAR) {
+            tgtYaw = 0f; tgtPitch = 78f;
+        } else {
+            tgtYaw = 152f; tgtPitch = 14f;
+        }
+        curCamYaw = lerpAngle(curCamYaw, wrap180(tgtYaw + userCamYawOff), 0.16f);
+        curCamPitch = curCamPitch + (QuatMath.clamp(tgtPitch + userCamPitchOff, -18f, 84f) - curCamPitch) * 0.16f;
+        buildCameraMatrix(curCamYaw, curCamPitch, camMat);
+
+        // 3) 120fps 四元数平滑跟随（默认 headLockedView=true：头固定、点阵随头转动）
+        QuatMath.slerp(renderQ, headQ, (simMode && !autoDemo) ? 0.34f : 0.24f, renderQ);
+        QuatMath.toEulerDeg(renderQ, curEulerDeg);
+        // headToStageMat 始终将声场方向变换到“听者头部坐标系”（-Z=正前方凝视, +X=右耳, -X=左耳, +Y=头顶）
+        QuatMath.conjugate(renderQ, tmpQ);
+        QuatMath.toMatrix3(tmpQ, headToStageMat);
+        if (headLockedView) {
+            QuatMath.identity(tmpQ);
+            QuatMath.toMatrix3(tmpQ, headMat);
+            System.arraycopy(headToStageMat, 0, stageMat, 0, 9);
+        } else {
+            QuatMath.toMatrix3(renderQ, headMat);
+            QuatMath.identity(tmpQ);
+            QuatMath.toMatrix3(tmpQ, stageMat);
+        }
+
+        final float camDist = 5.45f;
+        final float focal = minDim * 1.08f;
+
+        // 4) 极简摄影棚柔和中心微光
+        if (bgGlow == null || cachedW != w || cachedH != h) {
+            cachedW = w; cachedH = h;
+            int inner = withAlpha(darkTheme ? 0xFFA4B0C8 : 0xFF8C95A8, darkTheme ? 32 : 20);
+            int outer = withAlpha(colBg, 0);
+            bgGlow = new RadialGradient(cx, cy, minDim * 0.44f, inner, outer, Shader.TileMode.CLAMP);
+        }
+        glowPaint.setShader(bgGlow);
+        canvas.drawRect(0, 0, w, h, glowPaint);
+
+        // 5) 计算各声道的头部朝向感知发声能量（Directional Sound-Reactive Glow）
+        // 核心体验：结合听者当前头部朝向（headToStageMat）与双耳听觉拾音，正常人类颈部转角（±30~60°）即可顺畅联动 L/C/R/Ls/Rs/Lb/Rb/TFL/TFR/TBL/TBR！
+        int spCount = Math.min(speakers.size(), spScrX.length);
+        lastSpCount = spCount;
+        boolean activeSound = audioPlaying || autoDemo;
+        float[] pTmp = new float[3];
+        for (int i = 0; i < spCount; i++) {
+            ChannelLayout.Speaker sp = speakers.get(i);
+            float level = 0f;
+            if (sp.active) {
+                if (selectedSpeakerBit != 0L) {
+                    level = (sp.bit == selectedSpeakerBit) ? (0.94f + 0.06f * (float) Math.sin(tSec * 3.2f)) : 0f;
+                } else {
+                    // 将声道单位向量变换到听者头部坐标系：hx(+右耳), hy(+头顶), hz(-正前凝视/+脑后)
+                    float hx = headToStageMat[0] * sp.ux + headToStageMat[1] * sp.uy + headToStageMat[2] * sp.uz;
+                    float hy = headToStageMat[3] * sp.ux + headToStageMat[4] * sp.uy + headToStageMat[5] * sp.uz;
+                    float hz = headToStageMat[6] * sp.ux + headToStageMat[7] * sp.uy + headToStageMat[8] * sp.uz;
+                    level = computeDirectionalSoundLevel(sp, hx, hy, hz, curEulerDeg[0], curEulerDeg[1], activeSound, tSec);
+                }
+            }
+            spLevel[i] = level;
+
+            // 发声声道自身锚点也随能量向外凸起，与周边球面点阵隆起严丝合缝！
+            float bulge = 0.28f * level * (0.45f + 0.55f * level);
+            float r = (sp.tier == ChannelLayout.TIER_LFE ? R_INNER * 0.96f : R_INNER) + bulge;
+            float wx = sp.ux * r, wy = sp.uy * r, wz = sp.uz * r;
+            float sx = stageMat[0] * wx + stageMat[1] * wy + stageMat[2] * wz;
+            float sy = stageMat[3] * wx + stageMat[4] * wy + stageMat[5] * wz;
+            float sz = stageMat[6] * wx + stageMat[7] * wy + stageMat[8] * wz;
+            project(sx, sy, sz, camDist, focal, cx, cy, pTmp);
+            spScrX[i] = pTmp[0];
+            spScrY[i] = pTmp[1];
+            spCamZ[i] = pTmp[2];
+            spOrder[i] = i;
+        }
+        sortIndicesByZ(spOrder, spCamZ, spCount);
+
+        // 6) 计算双层斐波那契球面点阵：秩序流场微呼吸 + 声源定向向外凸起(Bulge) + 渐变光能量
+        for (int i = 0; i < TOTAL_DOTS; i++) {
+            float ux = dotUX[i], uy = dotUY[i], uz = dotUZ[i];
+            boolean outer = dotOuter[i];
+
+            // 极克制的有序流场微呼吸（保持斐波那契球面整洁几何秩序）
+            float speed = outer ? 0.50f : 0.72f;
+            float amp = outer ? 0.015f : 0.006f;
+            float fx = amp * (float) Math.sin(uy * 2.4f + uz * 1.9f + tSec * speed);
+            float fy = amp * (float) Math.cos(uz * 2.2f + ux * 2.0f - tSec * speed * 0.85f);
+            float fz = amp * (float) Math.sin(ux * 2.1f - uy * 2.5f + tSec * speed * 0.72f);
+
+            // 声源定向高亮（Sound-Reactive Glow）：仅当前聚焦/发声方向的点阵清晰向外凸起并泛起多层渐变光
+            float maxE = 0f;
+            int accentKind = 0;
+            for (int s = 0; s < spCount; s++) {
+                float lv = spLevel[s];
+                if (lv <= 0.04f) continue;
+                ChannelLayout.Speaker sp = speakers.get(s);
+                float cosA = ux * sp.ux + uy * sp.uy + uz * sp.uz;
+                if (cosA < 0.62f) continue;
+                float d = 1f - cosA;
+                boolean sel = (sp.bit == selectedSpeakerBit);
+                float spread = outer ? (sel ? 0.130f : 0.112f) : (sel ? 0.095f : 0.082f);
+                float e = (float) Math.exp(-d / spread) * lv;
+                if (e > maxE) {
+                    maxE = e;
+                    accentKind = (sp.tier == ChannelLayout.TIER_HEIGHT) ? 2 : 1;
+                }
+            }
+
+            // 声源定向向外凸起（清晰的 3D 声波穹顶隆起，一眼看清声音来自哪个方位！）
+            float bulge = (outer ? 0.34f : 0.28f) * maxE * (0.40f + 0.60f * maxE);
+            float baseR = (outer ? R_OUTER : R_INNER) + bulge;
+            float wx = ux * baseR + fx;
+            float wy = uy * baseR + fy;
+            float wz = uz * baseR + fz;
+            float sx = stageMat[0] * wx + stageMat[1] * wy + stageMat[2] * wz;
+            float sy = stageMat[3] * wx + stageMat[4] * wy + stageMat[5] * wz;
+            float sz = stageMat[6] * wx + stageMat[7] * wy + stageMat[8] * wz;
+            project(sx, sy, sz, camDist, focal, cx, cy, pTmp);
+            dotSX[i] = pTmp[0];
+            dotSY[i] = pTmp[1];
+            dotCZ[i] = pTmp[2];
+            dotEnergy[i] = maxE;
+            dotAccent[i] = maxE > 0.09f ? accentKind : 0;
+            dotOrder[i] = i;
+        }
+        sortIndicesByZ(dotOrder, dotCZ, TOTAL_DOTS);
+
+        // 7) 第一层：后半球双层点阵 + 后方声道精密锚点
+        drawFibonacciDotLayer(canvas, dp, true);
+        drawSpeakerFocusNodes(canvas, spCount, dp, tSec, cx, cy, true);
+
+        // 8) 底部柔和悬浮投影
+        project(0f, -1.16f, 0.02f, camDist, focal, cx, cy, pTmp);
+        fillPaint.setColor(withAlpha(Color.BLACK, darkTheme ? 48 : 20));
+        float shRx = minDim * 0.14f;
+        float shRy = shRx * QuatMath.clamp((float) Math.sin(Math.toRadians(Math.max(14f, curCamPitch))), 0.24f, 0.82f);
+        canvas.drawOval(pTmp[0] - shRx, pTmp[1] - shRy, pTmp[0] + shRx, pTmp[1] + shRy, fillPaint);
+
+        // 9) 第二层：半透明磨砂标准椭圆灰人头 + 垂直利落 TWS 耳机
+        drawFrostedOvalHeadWithTws(canvas, camDist, focal, cx, cy);
+
+        // 10) 第三层：前半球双层点阵 + 前方声道精密锚点与胶囊标签
+        drawFibonacciDotLayer(canvas, dp, false);
+        drawSpeakerFocusNodes(canvas, spCount, dp, tSec, cx, cy, false);
+    }
+
+    /**
+     * 计算与真实人类颈部转角（±30°~60°）及双耳拾音相匹配的声源定向能量：
+     * - 平视正前（Yaw≈0°）：前方主声场 C/L/R/LFE 清晰点亮，侧/后/天空声道保持克制暗灰；
+     * - 左转头（+Yaw 25°~60°）：L、Ls 依次进入正前视野绽放，同时左耳迎向后方使 Lb 与 TBL 同步唤醒泛光；
+     * - 右转头（-Yaw 25°~60°）：R、Rs 进入正前视野，同时右耳迎向后方使 Rb 与 TBR 同步唤醒泛光；
+     * - 抬头（+Pitch 15°~40°）：TFL/TFR（配合左右转头时 TBL/TBR）泛起高亮天空紫渐变光；
+     * - 不再需要把脖子扭到 135° 才能触发侧环绕和后脑声道！
+     */
+    private static float computeDirectionalSoundLevel(ChannelLayout.Speaker sp,
+            float hx, float hy, float hz, float yawDeg, float pitchDeg, boolean activeSound, float t) {
+        // forwardCos: +1 正对鼻尖，0 左右两侧，-1 脑后
+        float forwardCos = QuatMath.clamp(-hz, -1f, 1f);
+        float gazeSharp = (float) Math.pow(Math.max(0f, forwardCos), 3.6);
+        float gazeWide = (float) Math.pow(Math.max(0f, forwardCos), 2.1);
+
+        float pulse = activeSound
+                ? (0.86f + 0.14f * (float) Math.sin(t * 2.8f + (float) Math.toRadians(sp.azimuthDeg)))
+                : 0.78f;
+
+        if (sp.bit == ChannelLayout.BIT_LFE) {
+            float beat = activeSound ? (float) Math.pow(0.5 + 0.5 * Math.sin(t * 3.1f), 2.0) : 0.25f;
+            return QuatMath.clamp((0.24f + 0.56f * gazeWide) * (0.50f + 0.50f * beat), 0f, 0.88f);
+        }
+
+        boolean frontMain = (sp.bit == ChannelLayout.BIT_FC
+                || sp.bit == ChannelLayout.BIT_FL
+                || sp.bit == ChannelLayout.BIT_FR);
+        if (frontMain) {
+            float sidePresence = activeSound ? (0.10f * Math.max(0f, forwardCos)) : 0f;
+            return QuatMath.clamp((sidePresence + 0.94f * gazeSharp) * pulse, 0f, 1f);
+        }
+
+        // 侧环绕 / 后环绕 / 天空声道：结合“正面凝视”与“同侧转头双耳拾音（Ear-Facing Pickup）”
+        // 当向右转头（yaw < 0）且声道在右侧（sp.ux > 0），或向左转头（yaw > 0）且声道在左侧（sp.ux < 0）时，
+        // 即使只转头 30°~55°，同侧耳廓已直面该侧/后方声道，自然触发高亮与凸起！
+        float turnTowardSameSide = 0f;
+        if (sp.ux < -0.05f && yawDeg > 0f) {
+            turnTowardSameSide = QuatMath.clamp((yawDeg - 14f) / 36f, 0f, 1f);
+        } else if (sp.ux > 0.05f && yawDeg < 0f) {
+            turnTowardSameSide = QuatMath.clamp((-yawDeg - 14f) / 36f, 0f, 1f);
+        }
+        // 该声道正对同侧耳轴的程度（hx 与 sp.ux 同号表示正对该侧耳廓）
+        float earAlign = QuatMath.clamp((sp.ux < 0f ? -hx : hx), 0f, 1f);
+        float earPickup = turnTowardSameSide * (float) Math.pow(earAlign, 1.5);
+
+        if (sp.tier == ChannelLayout.TIER_HEIGHT) {
+            float lookUpBoost = QuatMath.clamp((pitchDeg - 8f) / 28f, 0f, 1f);
+            boolean rearTop = (sp.uz > 0.1f); // TBL / TBR
+            float rearTopPickup = rearTop
+                    ? (0.78f * earPickup * (0.65f + 0.35f * lookUpBoost) + 0.45f * lookUpBoost * turnTowardSameSide)
+                    : (0.85f * lookUpBoost * Math.max(0.35f, forwardCos));
+            float combined = Math.max(0.92f * gazeWide, rearTopPickup);
+            return QuatMath.clamp(combined * pulse, 0f, 1f);
+        }
+
+        // 侧环绕 (Ls/Rs) 与后环绕 (Lb/Rb)
+        boolean rearBed = (sp.uz > 0.25f); // Lb / Rb
+        float surroundPickup = rearBed ? (0.86f * earPickup) : (0.76f * earPickup);
+        float combined = Math.max(0.94f * gazeWide, surroundPickup);
+        return QuatMath.clamp(combined * pulse, 0f, 1f);
+    }
+
+    /** 绘制双层斐波那契球面点阵：未发声清晰呈现暗灰秩序点阵，发声区域向外凸起并泛起三层渐变光 + 景深散焦(DOF)。 */
+    private void drawFibonacciDotLayer(Canvas canvas, float dp, boolean backHalf) {
+        final float maxZ = R_OUTER + 0.36f;
+        for (int k = 0; k < TOTAL_DOTS; k++) {
+            int i = dotOrder[k];
+            float cz = dotCZ[i];
+            if (backHalf ? (cz >= 0f) : (cz < 0f)) continue;
+
+            boolean outer = dotOuter[i];
+            float e = dotEnergy[i];
+            int kind = dotAccent[i];
+
+            float depth01 = QuatMath.clamp((cz + maxZ) / (2f * maxZ), 0f, 1f);
+            float dofDist = QuatMath.clamp(Math.abs(cz - 0.18f) / maxZ, 0f, 1f);
+            boolean useBokeh = outer || (dofDist > 0.62f && e < 0.34f);
+            Bitmap bmp = useBokeh ? spriteBokeh : spriteSharp;
+
+            // 未发声点清晰精致；发声凸起区平滑放大绽放
+            float perspScale = 0.68f + 0.56f * depth01;
+            float baseSize = (outer ? 3.6f : 3.0f) * dp * perspScale * (1f + 0.24f * dofDist);
+            float size = baseSize + e * ((outer ? 7.0f : 8.2f) * dp * (0.76f + 0.34f * depth01));
+
+            // 清晰可辨的暗灰石板双层点阵（内实清晰可见、外虚通透有景深），发声高亮区推至 98%
+            float restAlpha;
+            if (darkTheme) {
+                restAlpha = outer
+                        ? (0.14f + 0.22f * depth01) * (1f - 0.30f * dofDist)
+                        : (0.30f + 0.36f * depth01) * (1f - 0.22f * dofDist);
+            } else {
+                restAlpha = outer
+                        ? (0.16f + 0.24f * depth01) * (1f - 0.30f * dofDist)
+                        : (0.36f + 0.38f * depth01) * (1f - 0.22f * dofDist);
+            }
+            float alpha = QuatMath.clamp(restAlpha + e * (outer ? 0.52f : 0.72f), 0.10f, 0.98f);
+
+            // 分段渐变配色：暗灰石板 -> 过渡青/紫光 -> 亮主色/天空色
+            PorterDuffColorFilter cf;
+            if (kind == 0 || e < 0.12f) {
+                cf = cfDarkGray;
+            } else if (e < 0.44f) {
+                cf = (kind == 2) ? cfHeightMid : cfBedMid;
+            } else {
+                cf = (kind == 2) ? cfHeightBright : cfBedBright;
+            }
+
+            // 声源发声区域叠加宽幅多层渐变柔光晕
+            if (e > 0.18f) {
+                float glowR = size * (outer ? 1.85f : 2.15f);
+                spritePaint.setColorFilter((kind == 2) ? cfHeightBright : cfBedBright);
+                spritePaint.setAlpha((int) (QuatMath.clamp(e * (0.35f + 0.65f * e) * alpha * (darkTheme ? 0.72f : 0.58f), 0f, 0.82f) * 255f));
+                tmpRect.set(dotSX[i] - glowR, dotSY[i] - glowR, dotSX[i] + glowR, dotSY[i] + glowR);
+                canvas.drawBitmap(spriteBokeh, null, tmpRect, spritePaint);
+            }
+
+            // 粒子主体
+            spritePaint.setColorFilter(cf);
+            spritePaint.setAlpha((int) (alpha * 255f));
+            tmpRect.set(dotSX[i] - size, dotSY[i] - size, dotSX[i] + size, dotSY[i] + size);
+            canvas.drawBitmap(bmp, null, tmpRect, spritePaint);
+
+            // 高能量发声中心叠加珍珠白柔光星核
+            if (!outer && e > 0.50f) {
+                float coreR = size * 0.46f;
+                spritePaint.setColorFilter(cfCoreWhite);
+                spritePaint.setAlpha((int) (QuatMath.clamp((e - 0.42f) * 1.55f * (0.45f + 0.55f * depth01), 0f, 0.94f) * 255f));
+                tmpRect.set(dotSX[i] - coreR, dotSY[i] - coreR, dotSX[i] + coreR, dotSY[i] + coreR);
+                canvas.drawBitmap(spriteSharp, null, tmpRect, spritePaint);
+            }
+        }
+    }
+
+    /**
+     * 声道精密锚点渲染（与普通斐波那契点阵清晰区分）：
+     * - 水平声道 (L/C/R/Ls/Rs/Lb/Rb)：同心靶环 + 实心星核（主色蓝）
+     * - 低频声道 (LFE)：双层低频脉冲环（暖琥珀金，一眼识别重低音炮）
+     * - 天空声道 (TFL/TFR/TBL/TBR)：45° 菱形声学信标（天空紫，区分高空声道）
+     * - 均配备磨砂微胶囊标签，聚焦发声或选中时展开声波涟漪并高亮胶囊
+     */
+    private void drawSpeakerFocusNodes(Canvas canvas, int spCount, float dp, float tSec,
+            float headCx, float headCy, boolean backHalf) {
+        int colLfe = darkTheme ? 0xFFFFB96A : 0xFFD97724;
+        int colHeight = darkTheme
+                ? blendColor(colTertiary, 0xFFDAB8FF, 0.40f)
+                : blendColor(colTertiary, 0xFF7A48C4, 0.45f);
+        int colBed = darkTheme
+                ? blendColor(colPrimary, 0xFF8CCBFF, 0.35f)
+                : blendColor(colPrimary, 0xFF2858C8, 0.35f);
+
+        for (int k = 0; k < spCount; k++) {
+            int i = spOrder[k];
+            ChannelLayout.Speaker sp = speakers.get(i);
+            if (!sp.active) continue;
+            float cz = spCamZ[i];
+            if (backHalf ? (cz >= 0f) : (cz < 0f)) continue;
+
+            float lv = spLevel[i];
+            boolean sel = (sp.bit == selectedSpeakerBit);
+            boolean focused = sel || lv > 0.22f;
+            float eff = sel ? 1.0f : lv;
+            float depth01 = QuatMath.clamp((cz + R_INNER) / (2f * R_INNER), 0f, 1f);
+            float scale = 0.76f + 0.32f * depth01;
+            float x = spScrX[i], y = spScrY[i];
+
+            boolean isLfe = (sp.tier == ChannelLayout.TIER_LFE);
+            boolean isHeight = (sp.tier == ChannelLayout.TIER_HEIGHT);
+            int accent = isLfe ? colLfe : (isHeight ? colHeight : colBed);
+            PorterDuffColorFilter cf = isHeight ? cfHeightBright : cfBedBright;
+
+            // 0) 锁定声道时从人头中心引出清晰定向指示射线，一眼看清该声道空间矢量
+            if (sel) {
+                ringPaint.setStrokeWidth(1.6f * dp);
+                ringPaint.setColor(withAlpha(accent, 150));
+                canvas.drawLine(headCx, headCy, x, y, ringPaint);
+            }
+
+            // 1) 聚焦/选中态宽幅柔光晕 + 扩散声波涟漪环
+            if (eff > 0.16f || sel) {
+                float haloR = (sel ? 22f : 11f + 11f * eff) * dp * scale;
+                spritePaint.setColorFilter(cf);
+                spritePaint.setAlpha((int) (QuatMath.clamp(eff * (0.38f + 0.42f * depth01), 0f, 0.80f) * 255f));
+                tmpRect.set(x - haloR, y - haloR, x + haloR, y + haloR);
+                canvas.drawBitmap(spriteBokeh, null, tmpRect, spritePaint);
+
+                // 缓慢向外扩散的声学波纹环
+                float wave = (tSec * 0.9f + i * 0.23f) % 1f;
+                float rippleR = (5.5f + 2.5f * eff + wave * (sel ? 12f : 8.5f)) * dp * scale;
+                float rippleA = (1f - wave) * (1f - wave) * eff * (0.45f + 0.45f * depth01);
+                ringPaint.setStrokeWidth((1.1f + 0.5f * eff) * dp);
+                ringPaint.setColor(withAlpha(accent, (int) (rippleA * 255f)));
+                if (isHeight) {
+                    drawDiamond(canvas, x, y, rippleR, ringPaint);
+                } else {
+                    canvas.drawCircle(x, y, rippleR, ringPaint);
+                }
+            }
+
+            // 2) 声道专属精密几何节点（始终清晰呈现，与圆点阵彻底区分）
+            float nodeR = (sel ? 7.2f : (4.8f + 2.2f * eff)) * dp * scale;
+            float coreR = (sel ? 3.5f : (2.2f + 1.1f * eff)) * dp * scale;
+            int nodeAlpha = (int) (QuatMath.clamp((focused ? 0.82f : 0.48f) + 0.26f * depth01, 0.36f, 1f) * 255f);
+
+            // 微半透明底衬，让锚点从背后密集点阵中干净浮出
+            fillPaint.setColor(withAlpha(colBg, (int) ((focused ? 215 : 165) * (0.65f + 0.35f * depth01))));
+            if (isHeight) {
+                drawDiamond(canvas, x, y, nodeR, fillPaint);
+            } else {
+                canvas.drawCircle(x, y, nodeR, fillPaint);
+            }
+
+            // 几何外框（水平=精密圆环，LFE=双层重低音环，天空=45° 菱形信标）
+            ringPaint.setStrokeWidth((sel ? 2.0f : (focused ? 1.65f : 1.25f)) * dp);
+            ringPaint.setColor(withAlpha(accent, nodeAlpha));
+            if (isHeight) {
+                drawDiamond(canvas, x, y, nodeR, ringPaint);
+            } else if (isLfe) {
+                canvas.drawCircle(x, y, nodeR, ringPaint);
+                ringPaint.setStrokeWidth(1.05f * dp);
+                ringPaint.setColor(withAlpha(accent, (int) (nodeAlpha * 0.62f)));
+                canvas.drawCircle(x, y, nodeR + 2.6f * dp * scale, ringPaint);
+            } else {
+                canvas.drawCircle(x, y, nodeR, ringPaint);
+            }
+
+            // 居中实心星核 + 聚焦时珍珠白高光点
+            fillPaint.setColor(withAlpha(accent, nodeAlpha));
+            if (isHeight) {
+                drawDiamond(canvas, x, y, coreR * 1.15f, fillPaint);
+            } else {
+                canvas.drawCircle(x, y, coreR, fillPaint);
+            }
+            if (focused) {
+                fillPaint.setColor(withAlpha(Color.WHITE, (int) (QuatMath.clamp(eff * 235f, 110f, 245f))));
+                canvas.drawCircle(x, y, coreR * 0.48f, fillPaint);
+            }
+
+            // 3) 磨砂胶囊声道标识（R / C / L / LFE / TFL ... 一目了然）
+            float textSize = (sel ? 10.6f : (focused ? 9.4f + 1.0f * eff : 8.3f)) * dp * (0.86f + 0.16f * depth01);
+            labelPaint.setTextSize(textSize);
+            float tw = labelPaint.measureText(sp.code);
+            float padX = (focused ? 5.5f : 4.0f) * dp;
+            float padY = (focused ? 2.4f : 1.6f) * dp;
+            Paint.FontMetrics fm = labelPaint.getFontMetrics();
+            float textH = fm.descent - fm.ascent;
+            float pillH = textH + padY * 2f;
+            float pillW = Math.max(pillH * 1.1f, tw + padX * 2f);
+            float gap = (isLfe ? nodeR + 4.8f * dp * scale : nodeR + 3.2f * dp * scale);
+            float pillBottom = y - gap;
+            float pillTop = pillBottom - pillH;
+            badgeRect.set(x - pillW * 0.5f, pillTop, x + pillW * 0.5f, pillBottom);
+
+            // 记录“锚点+胶囊”联合热区（含 10dp 容错），保证点击胶囊文字或圆环都能 100% 精准锁定
+            float slop = 10f * dp;
+            spHitL[i] = Math.min(badgeRect.left, x - nodeR) - slop;
+            spHitT[i] = badgeRect.top - slop;
+            spHitR[i] = Math.max(badgeRect.right, x + nodeR) + slop;
+            spHitB[i] = (y + nodeR) + slop;
+
+            // 胶囊背景与描边
+            badgePaint.setStyle(Paint.Style.FILL);
+            if (sel) {
+                badgePaint.setColor(withAlpha(accent, 242));
+            } else if (focused) {
+                int pillFill = darkTheme ? blendColor(colBg, accent, 0.24f) : blendColor(Color.WHITE, accent, 0.11f);
+                badgePaint.setColor(withAlpha(pillFill, (int) (215 + 32 * depth01)));
+            } else {
+                badgePaint.setColor(withAlpha(colBg, (int) (135 + 65 * depth01)));
+            }
+            canvas.drawRoundRect(badgeRect, pillH * 0.5f, pillH * 0.5f, badgePaint);
+
+            badgePaint.setStyle(Paint.Style.STROKE);
+            badgePaint.setStrokeWidth((focused ? 1.1f : 0.75f) * dp);
+            badgePaint.setColor(withAlpha(sel ? Color.WHITE : accent,
+                    (int) ((sel ? 220 : (focused ? 175 : 88)) * (0.60f + 0.40f * depth01))));
+            canvas.drawRoundRect(badgeRect, pillH * 0.5f, pillH * 0.5f, badgePaint);
+
+            // 胶囊文字
+            int textCol;
+            int textAlpha;
+            if (sel) {
+                textCol = isLfe ? Color.WHITE : (darkTheme ? colOnPrimary : Color.WHITE);
+                textAlpha = 255;
+            } else if (focused) {
+                textCol = blendColor(colOnSurface, accent, darkTheme ? 0.45f : 0.65f);
+                textAlpha = (int) (215 + 40 * depth01);
+            } else {
+                textCol = blendColor(colOnSurfaceVariant, accent, 0.28f);
+                textAlpha = (int) (145 + 75 * depth01);
+            }
+            labelPaint.setColor(withAlpha(textCol, textAlpha));
+            float baseline = (pillTop + pillBottom - fm.ascent - fm.descent) * 0.5f;
+            canvas.drawText(sp.code, x, baseline, labelPaint);
+        }
+    }
+
+    private void drawDiamond(Canvas canvas, float cx, float cy, float r, Paint paint) {
+        diamondPath.reset();
+        diamondPath.moveTo(cx, cy - r);
+        diamondPath.lineTo(cx + r, cy);
+        diamondPath.lineTo(cx, cy + r);
+        diamondPath.lineTo(cx - r, cy);
+        diamondPath.close();
+        canvas.drawPath(diamondPath, paint);
+    }
+
+    /** 渲染半透明磨砂材质标准椭圆灰人头 + 垂直利落 TWS 耳机（整体刚体干净仰俯/转头，不扭曲颈部）。 */
+    private void drawFrostedOvalHeadWithTws(Canvas canvas, float camDist, float focal, float cx, float cy) {
+        final int vc = mesh.vertexCount;
+        final float[] pos = mesh.pos;
+        final float[] norm = mesh.norm;
+        final byte[] mat = mesh.mat;
+
+        float m0 = camMat[0] * headMat[0] + camMat[1] * headMat[3] + camMat[2] * headMat[6];
+        float m1 = camMat[0] * headMat[1] + camMat[1] * headMat[4] + camMat[2] * headMat[7];
+        float m2 = camMat[0] * headMat[2] + camMat[1] * headMat[5] + camMat[2] * headMat[8];
+        float m3 = camMat[3] * headMat[0] + camMat[4] * headMat[3] + camMat[5] * headMat[6];
+        float m4 = camMat[3] * headMat[1] + camMat[4] * headMat[4] + camMat[5] * headMat[7];
+        float m5 = camMat[3] * headMat[2] + camMat[4] * headMat[5] + camMat[5] * headMat[8];
+        float m6 = camMat[6] * headMat[0] + camMat[7] * headMat[3] + camMat[8] * headMat[6];
+        float m7 = camMat[6] * headMat[1] + camMat[7] * headMat[4] + camMat[8] * headMat[7];
+        float m8 = camMat[6] * headMat[2] + camMat[7] * headMat[5] + camMat[8] * headMat[8];
+
+        final float l1x = 0.42f, l1y = 0.64f, l1z = 0.64f;
+        final float l2x = -0.68f, l2y = -0.18f, l2z = 0.71f;
+        final float h1x = 0.23f, h1y = 0.35f, h1z = 0.91f;
+
+        float accR = ((colPrimary >>> 16) & 0xFF) / 255f;
+        float accG = ((colPrimary >>> 8) & 0xFF) / 255f;
+        float accB = (colPrimary & 0xFF) / 255f;
+
+        final float scale = 0.98f;
+        for (int i = 0; i < vc; i++) {
+            int k = i * 3;
+            int mt = mat[i];
+            float px = pos[k] * scale, py = pos[k + 1] * scale, pz = pos[k + 2] * scale;
+            float vx = m0 * px + m1 * py + m2 * pz;
+            float vy = m3 * px + m4 * py + m5 * pz;
+            float vz = m6 * px + m7 * py + m8 * pz;
+            vCamX[i] = vx;
+            vCamY[i] = vy;
+            vCamZ[i] = vz;
+            float invZ = focal / (camDist - vz);
+            vScrX[i] = cx + vx * invZ;
+            vScrY[i] = cy - vy * invZ;
+
+            float nx = m0 * norm[k] + m1 * norm[k + 1] + m2 * norm[k + 2];
+            float ny = m3 * norm[k] + m4 * norm[k + 1] + m5 * norm[k + 2];
+            float nz = m6 * norm[k] + m7 * norm[k + 1] + m8 * norm[k + 2];
+
+            float d1 = Math.max(0f, nx * l1x + ny * l1y + nz * l1z);
+            float d2 = Math.max(0f, nx * l2x + ny * l2y + nz * l2z);
+            float hemi = 0.5f + 0.5f * ny;
+            float fresnel = 1f - Math.max(0f, nz);
+            float rim = fresnel * fresnel;
+            float ndh = Math.max(0f, nx * h1x + ny * h1y + nz * h1z);
+
+            if (mt == HeadMesh.MAT_TWS_BODY) {
+                float spec = (float) Math.pow(ndh, 42.0) * 0.55f;
+                float base = darkTheme ? 0.86f : 0.92f;
+                float lum = QuatMath.clamp(base * (0.40f + 0.48f * d1 + 0.20f * d2) + spec + 0.16f * rim, 0f, 1f);
+                vFrontColor[i] = packArgb(0.99f, lum * 0.97f, lum * 0.985f, Math.min(1f, lum * 1.02f));
+                vBackColor[i] = 0;
+            } else if (mt == HeadMesh.MAT_TWS_TIP) {
+                float lum = QuatMath.clamp(0.32f * (0.38f + 0.52f * d1 + 0.18f * d2), 0f, 1f);
+                vFrontColor[i] = packArgb(0.98f, lum * 0.95f, lum * 0.97f, lum * 1.04f);
+                vBackColor[i] = 0;
+            } else if (mt == HeadMesh.MAT_TWS_ACCENT) {
+                float spec = (float) Math.pow(ndh, 30.0) * 0.45f;
+                float sh = 0.42f + 0.52f * d1 + 0.16f * d2;
+                vFrontColor[i] = packArgb(0.99f,
+                        QuatMath.clamp(accR * sh + spec, 0f, 1f),
+                        QuatMath.clamp(accG * sh + spec, 0f, 1f),
+                        QuatMath.clamp(accB * sh + spec, 0f, 1f));
+                vBackColor[i] = 0;
+            } else {
+                float spec = (float) Math.pow(ndh, 15.0) * (darkTheme ? 0.22f : 0.19f);
+                float base = darkTheme ? 0.62f : 0.63f;
+                float earDim = (mt == HeadMesh.MAT_EAR) ? 0.93f : 1.0f;
+                float shade = ((darkTheme ? 0.28f : 0.32f) * (0.70f + 0.30f * hemi) + 0.52f * d1 + 0.24f * d2) * earDim;
+                float rimGain = darkTheme ? 0.38f : 0.30f;
+                float lum = QuatMath.clamp(base * shade + spec + rimGain * rim, 0f, 0.96f);
+                float fa = QuatMath.clamp(0.58f + 0.36f * rim, 0.56f, 0.94f);
+                vFrontColor[i] = packArgb(fa, lum * 0.96f, lum * 0.98f, Math.min(1f, lum * 1.02f));
+
+                float backFresnel = 1f - Math.max(0f, -nz);
+                float ba = QuatMath.clamp(0.14f + 0.18f * backFresnel * backFresnel, 0.12f, 0.32f);
+                float bLum = darkTheme ? 0.50f : 0.72f;
+                vBackColor[i] = packArgb(ba, bLum * 0.96f, bLum * 0.98f, Math.min(1f, bLum * 1.03f));
+            }
+        }
+
+        final int tc = mesh.triCount;
+        final int[] tri = mesh.tri;
+        int fCnt = 0, bCnt = 0;
+        for (int t = 0; t < tc; t++) {
+            int k = t * 3;
+            int a = tri[k], b = tri[k + 1], c = tri[k + 2];
+            float cross = (vScrX[b] - vScrX[a]) * (vScrY[c] - vScrY[a])
+                        - (vScrY[b] - vScrY[a]) * (vScrX[c] - vScrX[a]);
+            float zSum = vCamZ[a] + vCamZ[b] + vCamZ[c];
+            if (cross < 0f) {
+                frontTri[fCnt] = t;
+                frontZ[fCnt] = zSum;
+                fCnt++;
+            } else if (cross > 0f && mat[a] < HeadMesh.MAT_TWS_BODY) {
+                backTri[bCnt] = t;
+                backZ[bCnt] = zSum;
+                bCnt++;
+            }
+        }
+
+        if (bCnt > 0) {
+            quickSort(backTri, backZ, 0, bCnt - 1);
+            submitTris(canvas, tri, backTri, bCnt, vBackColor);
+        }
+        if (fCnt > 0) {
+            quickSort(frontTri, frontZ, 0, fCnt - 1);
+            submitTris(canvas, tri, frontTri, fCnt, vFrontColor);
+        }
+    }
+
+    private void submitTris(Canvas canvas, int[] tri, int[] order, int count, int[] colors) {
+        for (int i = 0; i < count; i++) {
+            int t = order[i] * 3;
+            int a = tri[t], b = tri[t + 1], c = tri[t + 2];
+            int vi = i * 6;
+            drawVerts[vi]     = vScrX[a]; drawVerts[vi + 1] = vScrY[a];
+            drawVerts[vi + 2] = vScrX[b]; drawVerts[vi + 3] = vScrY[b];
+            drawVerts[vi + 4] = vScrX[c]; drawVerts[vi + 5] = vScrY[c];
+            int ci = i * 3;
+            drawColors[ci] = colors[a];
+            drawColors[ci + 1] = colors[b];
+            drawColors[ci + 2] = colors[c];
+        }
+        canvas.drawVertices(
+                Canvas.VertexMode.TRIANGLES,
+                count * 6,
+                drawVerts, 0,
+                null, 0,
+                drawColors, 0,
+                null, 0, 0,
+                meshPaint);
+    }
+
+    private void project(float wx, float wy, float wz, float camDist, float focal,
+            float cx, float cy, float[] out) {
+        float vx = camMat[0] * wx + camMat[1] * wy + camMat[2] * wz;
+        float vy = camMat[3] * wx + camMat[4] * wy + camMat[5] * wz;
+        float vz = camMat[6] * wx + camMat[7] * wy + camMat[8] * wz;
+        float inv = focal / (camDist - vz);
+        out[0] = cx + vx * inv;
+        out[1] = cy - vy * inv;
+        out[2] = vz;
+    }
+
+    private static void buildCameraMatrix(float yawDeg, float pitchDeg, float[] m) {
+        double y = Math.toRadians(-yawDeg);
+        double p = Math.toRadians(pitchDeg);
+        float cy = (float) Math.cos(y), sy = (float) Math.sin(y);
+        float cp = (float) Math.cos(p), sp = (float) Math.sin(p);
+        m[0] = cy;       m[1] = 0f;  m[2] = sy;
+        m[3] = sp * sy;  m[4] = cp;  m[5] = -sp * cy;
+        m[6] = -cp * sy; m[7] = sp;  m[8] = cp * cy;
+    }
+
+    private static void sortIndicesByZ(int[] order, float[] z, int count) {
+        for (int i = 1; i < count; i++) {
+            int k = order[i];
+            float kz = z[k];
+            int j = i - 1;
+            while (j >= 0 && z[order[j]] > kz) {
+                order[j + 1] = order[j];
+                j--;
+            }
+            order[j + 1] = k;
+        }
+    }
+
+    private static void quickSort(int[] idx, float[] z, int lo, int hi) {
+        if (hi - lo < 12) {
+            for (int i = lo + 1; i <= hi; i++) {
+                int ti = idx[i];
+                float tz = z[i];
+                int j = i - 1;
+                while (j >= lo && z[j] > tz) {
+                    idx[j + 1] = idx[j];
+                    z[j + 1] = z[j];
+                    j--;
+                }
+                idx[j + 1] = ti;
+                z[j + 1] = tz;
+            }
+            return;
+        }
+        int mid = (lo + hi) >>> 1;
+        float pivot = z[mid];
+        int i = lo, j = hi;
+        while (i <= j) {
+            while (z[i] < pivot) i++;
+            while (z[j] > pivot) j--;
+            if (i <= j) {
+                int ti = idx[i]; idx[i] = idx[j]; idx[j] = ti;
+                float tz = z[i]; z[i] = z[j]; z[j] = tz;
+                i++; j--;
+            }
+        }
+        if (lo < j) quickSort(idx, z, lo, j);
+        if (i < hi) quickSort(idx, z, i, hi);
+    }
+
+    private static int packArgb(float a, float r, float g, float b) {
+        return (((int) (a * 255f + 0.5f)) << 24)
+                | (((int) (r * 255f + 0.5f)) << 16)
+                | (((int) (g * 255f + 0.5f)) << 8)
+                | ((int) (b * 255f + 0.5f));
+    }
+
+    private static float wrap180(float deg) {
+        float d = (deg + 180f) % 360f;
+        if (d < 0f) d += 360f;
+        return d - 180f;
+    }
+
+    private static float lerpAngle(float a, float b, float t) {
+        float diff = wrap180(b - a);
+        return wrap180(a + diff * t);
+    }
+
+    private static int withAlpha(int c, int a) {
+        int aa = Math.max(0, Math.min(255, a));
+        return (aa << 24) | (c & 0x00FFFFFF);
+    }
+
+    private static int blendColor(int c1, int c2, float ratio) {
+        float inv = 1f - ratio;
+        int r = (int) (Color.red(c1) * inv + Color.red(c2) * ratio + 0.5f);
+        int g = (int) (Color.green(c1) * inv + Color.green(c2) * ratio + 0.5f);
+        int b = (int) (Color.blue(c1) * inv + Color.blue(c2) * ratio + 0.5f);
+        return Color.rgb(r, g, b);
+    }
+}
