@@ -441,17 +441,16 @@ public final class HeadTrack3DView extends View {
                     if (simMode) {
                         unlockByUser();   // 手动拖头 = 放弃锁定，交还手指控制
                         manualHoldUntilMs = SystemClock.uptimeMillis() + DEMO_RESUME_MS;   // 演示中拖动：暂时接管，松手后演示从这里接着走
-                        // 在头部锁定模式下，左右滑动让球面点阵自然跟手指方向转动，直觉一致
-                        float sign = headLockedView
-                                ? ((cameraPreset == CAM_FRONT_CENTER) ? -1f : 1f)
-                                : ((cameraPreset == CAM_FRONT_CENTER) ? 1f : -1f);
-                        simYaw = wrap180(simYaw + sign * dx * 0.42f);
-                        simPitch = QuatMath.clamp(simPitch - dy * 0.34f, -45f, 45f);
+                        // 跟手：正在转的东西（头部固定时是点阵球，声场固定时是头）朝向镜头的那一面，跟着手指走。
+                        // 方向按当前相机实时算，任何视角、两种模式都一致，不再按视角写死正负号。
+                        simYaw = wrap180(simYaw + dragSign(true) * dx * 0.42f);
+                        simPitch = QuatMath.clamp(simPitch + dragSign(false) * dy * 0.34f, -45f, 45f);
                         simRoll = QuatMath.clamp(simYaw * -0.05f, -15f, 15f);
                         QuatMath.fromEulerDeg(simYaw, simPitch, simRoll, headQ);
                         if (listener != null) listener.onSimEulerChanged(simYaw, simPitch, simRoll);
                     } else {
-                        userCamYawOff = wrap180(userCamYawOff + dx * 0.45f);
+                        // 相机 yaw 增大时场景近侧向左移，所以取反：手往右拖，场景往右转（像拨地球仪）
+                        userCamYawOff = wrap180(userCamYawOff - dx * 0.45f);
                         userCamPitchOff = QuatMath.clamp(userCamPitchOff + dy * 0.35f, -35f, 55f);
                     }
                     invalidate();
@@ -1244,6 +1243,43 @@ public final class HeadTrack3DView extends View {
                 | (((int) (r * 255f + 0.5f)) << 16)
                 | (((int) (g * 255f + 0.5f)) << 8)
                 | ((int) (b * 255f + 0.5f));
+    }
+
+    private final float[] dsQ = new float[4];
+    private final float[] dsA = new float[9];
+    private final float[] dsB = new float[9];
+    private float lastYawSign = -1f, lastPitchSign = 1f;
+
+    /**
+     * 拖动方向的正负号：让“正在转的物体”朝向镜头的那个点，在屏幕上和手指同向移动。
+     * yawAxis=true 看偏航对屏幕横向的影响；false 看俯仰对屏幕纵向（向下为正）的影响。
+     * 头转到侧面时俯仰几乎不改变这个点的上下位置，此时沿用上一次的方向，避免来回翻。
+     */
+    private float dragSign(boolean yawAxis) {
+        objectMatrix(simYaw, simPitch, simRoll, dsA);
+        float c0 = camMat[6], c1 = camMat[7], c2 = camMat[8];          // 世界系里指向镜头的方向
+        float lx = dsA[0] * c0 + dsA[3] * c1 + dsA[6] * c2;              // 该点在物体自身坐标里的位置
+        float ly = dsA[1] * c0 + dsA[4] * c1 + dsA[7] * c2;
+        float lz = dsA[2] * c0 + dsA[5] * c1 + dsA[8] * c2;
+        final float eps = 2f;
+        objectMatrix(simYaw + (yawAxis ? eps : 0f), simPitch + (yawAxis ? 0f : eps), simRoll, dsB);
+        float wx = dsB[0] * lx + dsB[1] * ly + dsB[2] * lz;
+        float wy = dsB[3] * lx + dsB[4] * ly + dsB[5] * lz;
+        float wz = dsB[6] * lx + dsB[7] * ly + dsB[8] * lz;
+        float d = yawAxis
+                ? (camMat[0] * wx + camMat[1] * wy + camMat[2] * wz)       // 屏幕向右
+                : -(camMat[3] * wx + camMat[4] * wy + camMat[5] * wz);     // 屏幕向下
+        if (Math.abs(d) < 0.004f) return yawAxis ? lastYawSign : lastPitchSign;
+        float sign = d > 0f ? 1f : -1f;
+        if (yawAxis) lastYawSign = sign; else lastPitchSign = sign;
+        return sign;
+    }
+
+    /** 画面上实际在转的物体的旋转矩阵：头部固定时是声场（姿态的逆），声场固定时是头本身。 */
+    private void objectMatrix(float yaw, float pitch, float roll, float[] m) {
+        QuatMath.fromEulerDeg(yaw, pitch, roll, dsQ);
+        if (headLockedView) QuatMath.conjugate(dsQ, dsQ);
+        QuatMath.toMatrix3(dsQ, m);
     }
 
     private void setSimPoseIfChanged(float y, float p, float r) {
