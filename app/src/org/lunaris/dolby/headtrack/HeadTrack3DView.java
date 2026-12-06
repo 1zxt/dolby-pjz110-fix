@@ -110,6 +110,7 @@ public final class HeadTrack3DView extends View {
     private final float[] spBadgeR = new float[20];
     private final float[] spBadgeB = new float[20];
     private final float[] spTextSize = new float[20];
+    private float maxSpLevel = 0f;   // 本帧最强的声道能量：有明显声源时把静止点阵整体压暗一点，突出它
     private final float[] curEulerDeg = new float[3];
     private final int[] spOrder = new int[20];
     private int lastSpCount = 0;
@@ -620,6 +621,7 @@ public final class HeadTrack3DView extends View {
         // 核心体验：结合听者当前头部朝向（headToStageMat）与双耳听觉拾音，正常人类颈部转角（±30~60°）即可顺畅联动 L/C/R/Ls/Rs/Lb/Rb/TFL/TFR/TBL/TBR！
         int spCount = Math.min(speakers.size(), spScrX.length);
         lastSpCount = spCount;
+        maxSpLevel = 0f;
         boolean activeSound = audioPlaying || autoDemo;
         for (int i = 0; i < spCount; i++) {
             ChannelLayout.Speaker sp = speakers.get(i);
@@ -633,9 +635,12 @@ public final class HeadTrack3DView extends View {
                     float hy = headToStageMat[3] * sp.ux + headToStageMat[4] * sp.uy + headToStageMat[5] * sp.uz;
                     float hz = headToStageMat[6] * sp.ux + headToStageMat[7] * sp.uy + headToStageMat[8] * sp.uz;
                     level = computeDirectionalSoundLevel(sp, hx, hy, hz, curEulerDeg[0], curEulerDeg[1], activeSound, tSec);
+                    // 拉开对比：一半亮的声道压下去，正对的声道保持满亮——同一时刻只有真正对着的方向跳出来
+                    level = level * level * (3f - 2f * level);
                 }
             }
             spLevel[i] = level;
+            if (level > maxSpLevel) maxSpLevel = level;
 
             // 发声声道自身锚点也随能量向外凸起，与周边球面点阵隆起严丝合缝！
             float bulge = 0.28f * level * (0.45f + 0.55f * level);
@@ -676,10 +681,10 @@ public final class HeadTrack3DView extends View {
                 if (lv <= 0.04f) continue;
                 ChannelLayout.Speaker sp = speakers.get(s);
                 float cosA = ux * sp.ux + uy * sp.uy + uz * sp.uz;
-                if (cosA < 0.62f) continue;
+                if (cosA < 0.45f) continue;
                 float d = 1f - cosA;
                 boolean sel = (sp.bit == selectedSpeakerBit);
-                float spread = outer ? (sel ? 0.130f : 0.112f) : (sel ? 0.095f : 0.082f);
+                float spread = outer ? (sel ? 0.175f : 0.150f) : (sel ? 0.140f : 0.120f);
                 float e = (float) Math.exp(-d / spread) * lv;
                 if (e > maxE) {
                     maxE = e;
@@ -688,7 +693,7 @@ public final class HeadTrack3DView extends View {
             }
 
             // 声源定向向外凸起（清晰的 3D 声波穹顶隆起，一眼看清声音来自哪个方位！）
-            float bulge = (outer ? 0.34f : 0.28f) * maxE * (0.40f + 0.60f * maxE);
+            float bulge = (outer ? 0.40f : 0.36f) * maxE * (0.40f + 0.60f * maxE);
             float baseR = (outer ? R_OUTER : R_INNER) + bulge;
             float wx = ux * baseR + fx;
             float wy = uy * baseR + fy;
@@ -813,10 +818,10 @@ public final class HeadTrack3DView extends View {
 
             float size, alpha;
             if (!outer) {
-                size = 1.35f * dp * persp + e * 3.2f * dp;
+                size = 1.35f * dp * persp + e * 4.8f * dp;
                 alpha = (darkTheme ? 0.10f : 0.12f) + (darkTheme ? 0.52f : 0.50f) * near;
             } else {
-                size = 2.6f * dp * persp + e * 3.0f * dp;
+                size = 2.6f * dp * persp + e * 4.4f * dp;
                 alpha = (darkTheme ? 0.05f : 0.06f) + 0.17f * near;
             }
             if (dotCrowdsBadge(dotSX[i], dotSY[i], cz, size, 4f * dp)) continue;
@@ -824,14 +829,16 @@ public final class HeadTrack3DView extends View {
                 float dx = dotSX[i] - headCx, dy = dotSY[i] - headCy;
                 if (dx * dx + dy * dy < headR2) alpha *= 0.40f;   // 透过头模看到的背面点：只留一点影子
             }
-            alpha = QuatMath.clamp(alpha + e * (outer ? 0.45f : 0.62f), 0.03f, 0.96f);
+            // 有明显声源时，没被照到的点退后（最多压到 65%），被照到的点更亮
+            alpha *= 1f - 0.35f * maxSpLevel * (1f - Math.min(1f, e * 3f));
+            alpha = QuatMath.clamp(alpha + e * (outer ? 0.60f : 0.80f), 0.03f, 0.98f);
 
             // 发声区域的柔光晕：只给内层、能量够高时才画，强度克制
-            if (!outer && e > 0.35f) {
-                float glowR = size * 2.1f;
-                float ga = (e - 0.35f) / 0.65f * alpha * (darkTheme ? 0.42f : 0.30f);
+            if (!outer && e > 0.22f) {
+                float glowR = size * 2.6f;
+                float ga = (e - 0.22f) / 0.78f * alpha * (darkTheme ? 0.70f : 0.55f);
                 spritePaint.setColorFilter(energyFilter(kind, 1f));
-                spritePaint.setAlpha((int) (QuatMath.clamp(ga, 0f, 0.6f) * 255f));
+                spritePaint.setAlpha((int) (QuatMath.clamp(ga, 0f, 0.75f) * 255f));
                 tmpRect.set(dotSX[i] - glowR, dotSY[i] - glowR, dotSX[i] + glowR, dotSY[i] + glowR);
                 canvas.drawBitmap(spriteBokeh, null, tmpRect, spritePaint);
             }
@@ -842,10 +849,10 @@ public final class HeadTrack3DView extends View {
             canvas.drawBitmap(outer ? spriteBokeh : spriteDot, null, tmpRect, spritePaint);
 
             // 最强的发声中心：小小一点珍珠白高光（只在正面）
-            if (!outer && !backHalf && e > 0.65f) {
+            if (!outer && !backHalf && e > 0.55f) {
                 float coreR = size * 0.45f;
                 spritePaint.setColorFilter(cfCoreWhite);
-                spritePaint.setAlpha((int) (QuatMath.clamp((e - 0.65f) * 2.4f, 0f, 0.85f) * 255f));
+                spritePaint.setAlpha((int) (QuatMath.clamp((e - 0.55f) * 2.2f, 0f, 0.85f) * 255f));
                 tmpRect.set(dotSX[i] - coreR, dotSY[i] - coreR, dotSX[i] + coreR, dotSY[i] + coreR);
                 canvas.drawBitmap(spriteDot, null, tmpRect, spritePaint);
             }
