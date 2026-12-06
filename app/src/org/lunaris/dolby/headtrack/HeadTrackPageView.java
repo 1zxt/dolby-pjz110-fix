@@ -63,7 +63,7 @@ public final class HeadTrackPageView extends ScrollView implements HeadTrackCont
     private boolean autoDemo = false;
     private boolean driveHeadsetAudio = true; // Root 桥在线时，模拟拖拽/自动演示默认同步驱动耳机真实声场
     private boolean fixedStageMode = false; // false = 默认头固定/点阵随头动；true = 反例声场固定/头动
-    private int camPreset = HeadTrack3DView.CAM_PORTRAIT_34;
+    private int camPreset = HeadTrack3DView.CAM_FRONT_CENTER;
     private boolean updatingSwitches = false;
     private boolean pageSelected = false;
     private ChannelLayout.Speaker selectedSpeaker = null;
@@ -236,7 +236,7 @@ public final class HeadTrackPageView extends ScrollView implements HeadTrackCont
             @Override
             public void onSimEulerChanged(float y, float p, float r) {
                 updateAngles(y, p, r);
-                if ((simMode || autoDemo) && driveHeadsetAudio) {   // 桥没连上时只记下姿态，连上后自动补发
+                if (isSimulating() && driveHeadsetAudio) {   // 桥没连上时只记下姿态，连上后自动补发
                     QuatMath.fromEulerDeg(y, p, r, tmpSimQ);
                     ctrl.pushSimulatedPose(tmpSimQ[0], tmpSimQ[1], tmpSimQ[2], tmpSimQ[3]);
                 }
@@ -352,8 +352,8 @@ public final class HeadTrackPageView extends ScrollView implements HeadTrackCont
         camSegmentBg.setOrientation(LinearLayout.HORIZONTAL);
         camSegmentBg.setPadding(dp(4), dp(4), dp(4), dp(4));
         String[] labels = zh
-                ? new String[] { "3/4 立体", "后上听音", "顶视雷达" }
-                : new String[] { "3/4 View", "Stage", "Top Radar" };
+                ? new String[] { "正面中置", "后上听音", "顶视雷达" }
+                : new String[] { "Front", "Stage", "Top Radar" };
         for (int i = 0; i < 3; i++) {
             final int idx = i;
             TextView tv = new TextView(c);
@@ -381,8 +381,7 @@ public final class HeadTrackPageView extends ScrollView implements HeadTrackCont
                 zh ? "在 3D 区域单指拖动直接模拟偏航与俯仰" : "Drag inside the 3D stage to simulate head rotation",
                 on -> {
                     userToggledSim = true;
-                    simMode = on;
-                    if (!on) autoDemo = false;
+                    simMode = on;   // 与自动演示互相独立
                     syncModesToStage();
                 }));
 
@@ -392,8 +391,7 @@ public final class HeadTrackPageView extends ScrollView implements HeadTrackCont
                 zh ? "平滑大角度环视摆头，直观体验 3D 声场旋转" : "Smoothly sweep head rotation across the 3D soundstage",
                 on -> {
                     userToggledSim = true;
-                    autoDemo = on;
-                    if (on) simMode = true;
+                    autoDemo = on;   // 与手动拖拽互相独立：两个都开时，拖动会暂时接管，松手后演示接着走
                     syncModesToStage();
                 }));
 
@@ -502,10 +500,15 @@ public final class HeadTrackPageView extends ScrollView implements HeadTrackCont
      * - 实时追踪 + 锁定了声道：把声场转到“正对该声道”，真实转头仍叠加在上面
      * - 其余：清零
      */
+    /** 画面上的头由模拟驱动（手动拖拽、自动演示，或者根本没有头追传感器）。 */
+    private boolean isSimulating() {
+        return simMode || autoDemo || !ctrl.hasHeadTrackerSensor();
+    }
+
     private void applyHeadsetDrive() {
         if (!driveHeadsetAudio) {
             ctrl.clearSimulatedPose();
-        } else if (simMode || autoDemo) {
+        } else if (isSimulating()) {
             stage3d.getSimEuler(tmpEuler);
             QuatMath.fromEulerDeg(tmpEuler[0], tmpEuler[1], tmpEuler[2], tmpSimQ);
             ctrl.pushSimulatedPose(tmpSimQ[0], tmpSimQ[1], tmpSimQ[2], tmpSimQ[3]);
@@ -631,7 +634,7 @@ public final class HeadTrackPageView extends ScrollView implements HeadTrackCont
     }
 
     private void syncUiState() {
-        if (!userToggledSim && ctrl.hasHeadTrackerSensor() && simMode && !autoDemo) {
+        if (!userToggledSim && ctrl.hasHeadTrackerSensor() && simMode) {
             simMode = false;
         }
         long mask = ctrl.getActiveChannelMask();
@@ -722,8 +725,10 @@ public final class HeadTrackPageView extends ScrollView implements HeadTrackCont
         }
         stageHint.setTextColor(cOnSurfaceVariant);
         stageHint.setTypeface(Typeface.DEFAULT);
-        if (autoDemo) {
-            stageHint.setText(zh ? "画面自动演示中（拖动调视角 · 点击声道胶囊锁定方位）" : "Visual demo active · Drag to orbit · Tap a channel");
+        if (autoDemo && simMode) {
+            stageHint.setText(zh ? "自动演示中 · 拖动可临时接管转头 · 点击声道胶囊锁定方位" : "Auto demo · Drag to take over · Tap a channel");
+        } else if (autoDemo) {
+            stageHint.setText(zh ? "自动演示中 · 拖动调视角 · 点击声道胶囊锁定方位" : "Auto demo · Drag to orbit · Tap a channel");
         } else if (simMode || !ctrl.hasHeadTrackerSensor()) {
             stageHint.setText(zh ? "单指拖动模拟头部转动 · 双击归中 · 点击声道胶囊锁定方位" : "Drag to rotate head · Double-tap to recenter");
         } else {
@@ -750,7 +755,7 @@ public final class HeadTrackPageView extends ScrollView implements HeadTrackCont
 
     @Override
     public void onPoseChanged(float w, float x, float y, float z, float yawDeg, float pitchDeg, float rollDeg) {
-        if (simMode || autoDemo) return;
+        if (isSimulating()) return;
         stage3d.setHeadQuaternion(w, x, y, z);
         updateAngles(yawDeg, pitchDeg, rollDeg);
     }

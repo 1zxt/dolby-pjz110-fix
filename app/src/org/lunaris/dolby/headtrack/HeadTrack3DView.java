@@ -24,7 +24,7 @@ import java.util.List;
  * - 默认头部固定锁定、点阵随头转动；支持底部开关反切为“声场固定、头模转动”
  */
 public final class HeadTrack3DView extends View {
-    public static final int CAM_PORTRAIT_34 = 0; // 3/4 正前立体视角
+    public static final int CAM_FRONT_CENTER = 0; // 正面中置：相机在中置声道方向正对听者
     public static final int CAM_STAGE_BACK = 1;  // 后上听音位
     public static final int CAM_TOP_RADAR = 2;   // 顶视声场雷达
 
@@ -51,9 +51,9 @@ public final class HeadTrack3DView extends View {
     private final RectF badgeRect = new RectF();
     private final Path diamondPath = new Path();
 
-    // 预烘焙高斯发光贴图（紧致星核 + 景深柔雾散焦）
-    private final Bitmap spriteSharp;
+    // 预烘焙贴图：柔光晕（发声区光晕、外层虚点）
     private final Bitmap spriteBokeh;
+    private final Bitmap spriteDot;   // 实心圆点（只有边缘 1px 抗锯齿，不带光晕），静止点阵用它才干净
 
     // 预分配每帧头模缓冲（零 GC 分配）
     private final float[] vCamX, vCamY, vCamZ;
@@ -85,8 +85,8 @@ public final class HeadTrack3DView extends View {
     private final float[] camMat = new float[9];
     private final float[] tmpQ = new float[4];
 
-    private int cameraPreset = CAM_PORTRAIT_34;
-    private float curCamYaw = 152f, curCamPitch = 14f;
+    private int cameraPreset = CAM_FRONT_CENTER;
+    private float curCamYaw = 180f, curCamPitch = 8f;
     private float userCamYawOff = 0f, userCamPitchOff = 0f;
     private boolean headLockedView = true; // 默认：头部固定锁定，点阵随头转动
     private boolean simMode = false;
@@ -123,8 +123,11 @@ public final class HeadTrack3DView extends View {
     private int colOutline = 0xFF44474F;
     private boolean darkTheme = true;
 
-    // 渐变光色板缓存（暗灰微光 -> 中过渡渐变 -> 主色亮光 -> 珍珠白高光核）
-    private PorterDuffColorFilter cfDarkGray, cfBedMid, cfBedBright, cfHeightMid, cfHeightBright, cfCoreWhite;
+    // 点阵色板：静止色取自主题（onSurfaceVariant 往背景退一点），发声色按 9 级连续过渡，不再三段跳色
+    private static final int LUT_STEPS = 9;
+    private PorterDuffColorFilter cfRest, cfCoreWhite;
+    private final PorterDuffColorFilter[] lutBed = new PorterDuffColorFilter[LUT_STEPS];
+    private final PorterDuffColorFilter[] lutHeight = new PorterDuffColorFilter[LUT_STEPS];
     private int cachedW, cachedH;
     private RadialGradient bgGlow;
 
@@ -136,6 +139,11 @@ public final class HeadTrack3DView extends View {
     // 声道锁定：点击胶囊后把（模拟的）头转向该声道，耳机联动时声场也一起转过去。LFE 没有方向，只高亮不锁定。
     private boolean lockActive = false;
     private float lockYaw = 0f, lockPitch = 0f;
+    // 手动拖拽与自动演示互相独立：演示开着时拖动会暂时接管，停手 DEMO_RESUME_MS 后演示从当前角度平滑接着走
+    private static final long DEMO_RESUME_MS = 1400L;
+    private long manualHoldUntilMs = 0L;
+    private boolean demoNeedsResync = true;
+    private final float[] pTmp = new float[3];
 
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
@@ -163,8 +171,8 @@ public final class HeadTrack3DView extends View {
         drawVerts = new float[tc * 6];
         drawColors = new int[tc * 3];
 
-        spriteSharp = bakeGlowSprite(64, false);
         spriteBokeh = bakeGlowSprite(64, true);
+        spriteDot = bakeDotSprite(32);
         buildDualFibonacciSphere();
         rebuildColorFilters();
 
@@ -209,6 +217,23 @@ public final class HeadTrack3DView extends View {
         return bmp;
     }
 
+    private static Bitmap bakeDotSprite(int size) {
+        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        int[] px = new int[size * size];
+        float half = size * 0.5f;
+        float edge = 1.5f / half;   // 约 1.5px 的抗锯齿边
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                float dx = (x + 0.5f - half) / half, dy = (y + 0.5f - half) / half;
+                float r = (float) Math.sqrt(dx * dx + dy * dy);
+                float a = QuatMath.clamp((1f - r) / edge, 0f, 1f);
+                px[y * size + x] = ((int) (a * 255f + 0.5f) << 24) | 0x00FFFFFF;
+            }
+        }
+        bmp.setPixels(px, 0, size, 0, 0, size, size);
+        return bmp;
+    }
+
     private void buildDualFibonacciSphere() {
         final double goldenAngle = Math.PI * (3.0 - Math.sqrt(5.0));
         for (int i = 0; i < INNER_DOTS; i++) {
@@ -233,29 +258,27 @@ public final class HeadTrack3DView extends View {
     }
 
     private void rebuildColorFilters() {
-        // 未发声点阵：清晰可辨的冷灰石板微光（浅色/深色背景均清楚呈现双层球面网格，又不抢高亮声源）
-        int darkGray = darkTheme ? 0xFF8C97AE : 0xFF4B5569;
-        // 水平主声源渐变：清透冰青 -> 饱满主色亮蓝
+        int rest = blendColor(colOnSurfaceVariant, colBg, darkTheme ? 0.18f : 0.12f);
         int bedBright = darkTheme
-                ? blendColor(colPrimary, 0xFF88CCFF, 0.48f)
-                : blendColor(colPrimary, 0xFF2858C8, 0.45f);
-        int bedMid = darkTheme
-                ? blendColor(darkGray, bedBright, 0.62f)
-                : blendColor(0xFF4C86D8, bedBright, 0.55f);
-        // 天空声源渐变：柔和紫雾 -> 莹亮紫青
+                ? blendColor(colPrimary, 0xFF88CCFF, 0.40f)
+                : blendColor(colPrimary, 0xFF2858C8, 0.40f);
         int heightBright = darkTheme
-                ? blendColor(colTertiary, 0xFFD9B8FF, 0.50f)
-                : blendColor(colTertiary, 0xFF7A48C4, 0.48f);
-        int heightMid = darkTheme
-                ? blendColor(darkGray, heightBright, 0.62f)
-                : blendColor(0xFF8C6CC8, heightBright, 0.55f);
-
-        cfDarkGray = new PorterDuffColorFilter(darkGray, PorterDuff.Mode.SRC_IN);
-        cfBedMid = new PorterDuffColorFilter(bedMid, PorterDuff.Mode.SRC_IN);
-        cfBedBright = new PorterDuffColorFilter(bedBright, PorterDuff.Mode.SRC_IN);
-        cfHeightMid = new PorterDuffColorFilter(heightMid, PorterDuff.Mode.SRC_IN);
-        cfHeightBright = new PorterDuffColorFilter(heightBright, PorterDuff.Mode.SRC_IN);
+                ? blendColor(colTertiary, 0xFFD9B8FF, 0.45f)
+                : blendColor(colTertiary, 0xFF7A48C4, 0.45f);
+        cfRest = new PorterDuffColorFilter(rest, PorterDuff.Mode.SRC_IN);
+        for (int i = 0; i < LUT_STEPS; i++) {
+            float t = i / (float) (LUT_STEPS - 1);
+            float k = 1f - (1f - t) * (1f - t);   // 前段变色快，低能量也能看出方向
+            lutBed[i] = new PorterDuffColorFilter(blendColor(rest, bedBright, k), PorterDuff.Mode.SRC_IN);
+            lutHeight[i] = new PorterDuffColorFilter(blendColor(rest, heightBright, k), PorterDuff.Mode.SRC_IN);
+        }
         cfCoreWhite = new PorterDuffColorFilter(darkTheme ? 0xFFF7FBFF : 0xFFFFFFFF, PorterDuff.Mode.SRC_IN);
+    }
+
+    private PorterDuffColorFilter energyFilter(int kind, float e) {
+        if (kind == 0 || e < 0.06f) return cfRest;
+        int idx = Math.max(1, Math.min(LUT_STEPS - 1, Math.round(e * (LUT_STEPS - 1))));
+        return kind == 2 ? lutHeight[idx] : lutBed[idx];
     }
 
     public void setListener(Listener l) {
@@ -266,7 +289,7 @@ public final class HeadTrack3DView extends View {
             int tertiary, int surfaceHighest, int onSurface, int onSurfaceVariant,
             int outline, boolean dark) {
         boolean changed = (this.colPrimary != primary || this.colTertiary != tertiary
-                || this.colBg != bg || this.darkTheme != dark);
+                || this.colBg != bg || this.darkTheme != dark || this.colOnSurfaceVariant != onSurfaceVariant);
         this.colBg = bg;
         this.colPrimary = primary;
         this.colOnPrimary = onPrimary;
@@ -294,6 +317,7 @@ public final class HeadTrack3DView extends View {
         this.simYaw = yawDeg;
         this.simPitch = pitchDeg;
         this.simRoll = rollDeg;
+        if (autoDemo) demoNeedsResync = true;   // 演示中归中：从 0° 接着演示
         if (simMode && !autoDemo) {
             QuatMath.fromEulerDeg(simYaw, simPitch, simRoll, headQ);
             invalidate();
@@ -341,7 +365,7 @@ public final class HeadTrack3DView extends View {
             this.userCamPitchOff = 0f;
         }
         this.headLockedView = headLocked;
-        if (demoJustOn) demoStartMs = SystemClock.uptimeMillis();
+        if (demoJustOn) demoNeedsResync = true;
         if (sim && !demo) {
             QuatMath.fromEulerDeg(simYaw, simPitch, simRoll, headQ);
         }
@@ -353,8 +377,25 @@ public final class HeadTrack3DView extends View {
         invalidate();
     }
 
+    private long currentMask = -1L;
+
+    /**
+     * 声道掩码变化时才重建声道列表（页面每 2 秒刷新一次状态，以前每次都换新列表，
+     * 点击命中用的是上一帧的下标，换表那一刻可能对不上）。
+     * 锁定 / 高亮的声道在新格式里没有了，就解除并通知页面（否则全部点阵变暗、耳机还停在旧方向）。
+     */
     public void setChannelMask(long mask) {
+        if (mask == currentMask) return;
+        currentMask = mask;
         this.speakers = ChannelLayout.fromMask(mask);
+        lastSpCount = 0;   // 旧热区作废，等下一帧重新计算
+        if (selectedSpeakerBit != 0L) {
+            boolean still = false;
+            for (ChannelLayout.Speaker sp : speakers) {
+                if (sp.bit == selectedSpeakerBit && sp.active) { still = true; break; }
+            }
+            if (!still) unlockByUser();
+        }
         invalidate();
     }
 
@@ -363,7 +404,7 @@ public final class HeadTrack3DView extends View {
         this.active = on;
         removeCallbacks(ticker);
         if (on) {
-            if (autoDemo && demoStartMs == 0L) demoStartMs = SystemClock.uptimeMillis();
+            if (autoDemo) demoNeedsResync = true;
             postOnAnimation(ticker);
         }
     }
@@ -392,12 +433,13 @@ public final class HeadTrack3DView extends View {
                     dragging = true;
                 }
                 if (dragging) {
-                    if (simMode && !autoDemo) {
+                    if (simMode) {
                         unlockByUser();   // 手动拖头 = 放弃锁定，交还手指控制
+                        manualHoldUntilMs = SystemClock.uptimeMillis() + DEMO_RESUME_MS;   // 演示中拖动：暂时接管，松手后演示从这里接着走
                         // 在头部锁定模式下，左右滑动让球面点阵自然跟手指方向转动，直觉一致
                         float sign = headLockedView
-                                ? ((cameraPreset == CAM_PORTRAIT_34) ? -1f : 1f)
-                                : ((cameraPreset == CAM_PORTRAIT_34) ? 1f : -1f);
+                                ? ((cameraPreset == CAM_FRONT_CENTER) ? -1f : 1f)
+                                : ((cameraPreset == CAM_FRONT_CENTER) ? 1f : -1f);
                         simYaw = wrap180(simYaw + sign * dx * 0.42f);
                         simPitch = QuatMath.clamp(simPitch - dy * 0.34f, -45f, 45f);
                         simRoll = QuatMath.clamp(simYaw * -0.05f, -15f, 15f);
@@ -421,8 +463,9 @@ public final class HeadTrack3DView extends View {
                     if (now - lastTapMs < 280L) {
                         userCamYawOff = 0f;
                         userCamPitchOff = 0f;
-                        if (simMode && !autoDemo) {
+                        if (simMode) {
                             unlockByUser();
+                            manualHoldUntilMs = SystemClock.uptimeMillis() + DEMO_RESUME_MS;
                             simYaw = 0f; simPitch = 0f; simRoll = 0f;
                             QuatMath.identity(headQ);
                             if (listener != null) listener.onSimEulerChanged(0f, 0f, 0f);
@@ -498,6 +541,7 @@ public final class HeadTrack3DView extends View {
         float tSec = SystemClock.uptimeMillis() * 0.001f;
 
         // 1) 自动环视演示动画（平滑大角度左右环视 + 柔和仰俯，联动耳机听感时声场移动层次极清晰）
+        long nowMs = SystemClock.uptimeMillis();
         if (lockActive && (simMode || autoDemo)) {
             // 锁定声道：模拟头平滑转向该声道并停住（演示暂停），停稳后不再重复推送
             float ny = lerpAngle(simYaw, lockYaw, 0.12f);
@@ -506,20 +550,24 @@ public final class HeadTrack3DView extends View {
             if (Math.abs(wrap180(lockYaw - ny)) < 0.05f && Math.abs(lockPitch - np) < 0.05f && Math.abs(nr) < 0.05f) {
                 ny = lockYaw; np = lockPitch; nr = 0f;
             }
-            if (ny != simYaw || np != simPitch || nr != simRoll) {
-                simYaw = ny; simPitch = np; simRoll = nr;
-                QuatMath.fromEulerDeg(ny, np, nr, headQ);
-                if (listener != null) listener.onSimEulerChanged(ny, np, nr);
+            setSimPoseIfChanged(ny, np, nr);
+            demoNeedsResync = true;
+        } else if (autoDemo && nowMs >= manualHoldUntilMs) {
+            if (demoNeedsResync) {
+                // 从当前偏航所在的相位接着演示，避免一下跳回 0°
+                demoStartMs = nowMs - demoPhaseMs(simYaw);
+                demoNeedsResync = false;
             }
-            if (autoDemo) demoStartMs = SystemClock.uptimeMillis() - demoPhaseMs(simYaw);
-        } else if (autoDemo) {
-            float t = (SystemClock.uptimeMillis() - demoStartMs) * 0.001f;
+            float t = (nowMs - demoStartMs) * 0.001f;
             float yDeg = 82f * (float) Math.sin(t * 0.72f) + 12f * (float) Math.sin(t * 1.44f);
             float pDeg = 15f * (float) Math.sin(t * 0.54f + 0.6f);
             float rDeg = -7f * (float) Math.sin(t * 0.72f + 0.35f);
-            simYaw = yDeg; simPitch = pDeg; simRoll = rDeg;
-            QuatMath.fromEulerDeg(yDeg, pDeg, rDeg, headQ);
-            if (listener != null) listener.onSimEulerChanged(yDeg, pDeg, rDeg);
+            // 轻度跟随而不是直接赋值：开演示、解锁、松手接回时都不会跳变
+            setSimPoseIfChanged(lerpAngle(simYaw, yDeg, 0.2f),
+                    simPitch + (pDeg - simPitch) * 0.2f,
+                    simRoll + (rDeg - simRoll) * 0.2f);
+        } else if (autoDemo) {
+            demoNeedsResync = true;   // 手动接管中
         }
 
         // 2) 相机预设平滑过渡
@@ -529,7 +577,7 @@ public final class HeadTrack3DView extends View {
         } else if (cameraPreset == CAM_TOP_RADAR) {
             tgtYaw = 0f; tgtPitch = 78f;
         } else {
-            tgtYaw = 152f; tgtPitch = 14f;
+            tgtYaw = 180f; tgtPitch = 8f;   // 相机 yaw 0 在脑后，180 在正前（中置 C 一侧）
         }
         curCamYaw = lerpAngle(curCamYaw, wrap180(tgtYaw + userCamYawOff), 0.16f);
         curCamPitch = curCamPitch + (QuatMath.clamp(tgtPitch + userCamPitchOff, -18f, 84f) - curCamPitch) * 0.16f;
@@ -569,7 +617,6 @@ public final class HeadTrack3DView extends View {
         int spCount = Math.min(speakers.size(), spScrX.length);
         lastSpCount = spCount;
         boolean activeSound = audioPlaying || autoDemo;
-        float[] pTmp = new float[3];
         for (int i = 0; i < spCount; i++) {
             ChannelLayout.Speaker sp = speakers.get(i);
             float level = 0f;
@@ -607,11 +654,14 @@ public final class HeadTrack3DView extends View {
             boolean outer = dotOuter[i];
 
             // 极克制的有序流场微呼吸（保持斐波那契球面整洁几何秩序）
-            float speed = outer ? 0.50f : 0.72f;
-            float amp = outer ? 0.015f : 0.006f;
-            float fx = amp * (float) Math.sin(uy * 2.4f + uz * 1.9f + tSec * speed);
-            float fy = amp * (float) Math.cos(uz * 2.2f + ux * 2.0f - tSec * speed * 0.85f);
-            float fz = amp * (float) Math.sin(ux * 2.1f - uy * 2.5f + tSec * speed * 0.72f);
+            // 内层保持严格的斐波那契几何（不抖，才整齐）；只有外层极轻微漂移，提供一点“呼吸感”
+            float fx = 0f, fy = 0f, fz = 0f;
+            if (outer) {
+                final float speed = 0.50f, amp = 0.010f;
+                fx = amp * (float) Math.sin(uy * 2.4f + uz * 1.9f + tSec * speed);
+                fy = amp * (float) Math.cos(uz * 2.2f + ux * 2.0f - tSec * speed * 0.85f);
+                fz = amp * (float) Math.sin(ux * 2.1f - uy * 2.5f + tSec * speed * 0.72f);
+            }
 
             // 声源定向高亮（Sound-Reactive Glow）：仅当前聚焦/发声方向的点阵清晰向外凸起并泛起多层渐变光
             float maxE = 0f;
@@ -646,13 +696,14 @@ public final class HeadTrack3DView extends View {
             dotSY[i] = pTmp[1];
             dotCZ[i] = pTmp[2];
             dotEnergy[i] = maxE;
-            dotAccent[i] = maxE > 0.09f ? accentKind : 0;
+            dotAccent[i] = maxE > 0.06f ? accentKind : 0;
             dotOrder[i] = i;
         }
         sortIndicesByZ(dotOrder, dotCZ, TOTAL_DOTS);
 
         // 7) 第一层：后半球双层点阵 + 后方声道精密锚点
-        drawFibonacciDotLayer(canvas, dp, true);
+        float headScrR = focal / camDist * 0.60f;   // 头模（含耳机）在屏幕上的大致半径
+        drawFibonacciDotLayer(canvas, dp, true, cx, cy, headScrR);
         drawSpeakerFocusNodes(canvas, spCount, dp, tSec, cx, cy, true);
 
         // 8) 底部柔和悬浮投影
@@ -666,7 +717,7 @@ public final class HeadTrack3DView extends View {
         drawFrostedOvalHeadWithTws(canvas, camDist, focal, cx, cy);
 
         // 10) 第三层：前半球双层点阵 + 前方声道精密锚点与胶囊标签
-        drawFibonacciDotLayer(canvas, dp, false);
+        drawFibonacciDotLayer(canvas, dp, false, cx, cy, headScrR);
         drawSpeakerFocusNodes(canvas, spCount, dp, tSec, cx, cy, false);
     }
 
@@ -732,9 +783,15 @@ public final class HeadTrack3DView extends View {
         return QuatMath.clamp(combined * pulse, 0f, 1f);
     }
 
-    /** 绘制双层斐波那契球面点阵：未发声清晰呈现暗灰秩序点阵，发声区域向外凸起并泛起三层渐变光 + 景深散焦(DOF)。 */
-    private void drawFibonacciDotLayer(Canvas canvas, float dp, boolean backHalf) {
+    /**
+     * 绘制双层斐波那契球面点阵。
+     * 视觉原则（减“脏”）：静止点是干净的实心小圆点、不带光晕；远处只变淡不变大（不再“越远越糊越大”）；
+     * 外层只做很淡的空间暗示；被半透明头模挡住的背面点再压暗；只有发声区域才有光晕和变色，且颜色连续过渡。
+     */
+    private void drawFibonacciDotLayer(Canvas canvas, float dp, boolean backHalf,
+            float headCx, float headCy, float headScrR) {
         final float maxZ = R_OUTER + 0.36f;
+        final float headR2 = headScrR * headScrR;
         for (int k = 0; k < TOTAL_DOTS; k++) {
             int i = dotOrder[k];
             float cz = dotCZ[i];
@@ -743,62 +800,48 @@ public final class HeadTrack3DView extends View {
             boolean outer = dotOuter[i];
             float e = dotEnergy[i];
             int kind = dotAccent[i];
+            if (kind == 0) e = 0f;
 
             float depth01 = QuatMath.clamp((cz + maxZ) / (2f * maxZ), 0f, 1f);
-            float dofDist = QuatMath.clamp(Math.abs(cz - 0.18f) / maxZ, 0f, 1f);
-            boolean useBokeh = outer || (dofDist > 0.62f && e < 0.34f);
-            Bitmap bmp = useBokeh ? spriteBokeh : spriteSharp;
+            float near = depth01 * depth01 * (3f - 2f * depth01);   // smoothstep：前后层次分得开
+            float persp = 0.72f + 0.42f * depth01;
 
-            // 未发声点清晰精致；发声凸起区平滑放大绽放
-            float perspScale = 0.68f + 0.56f * depth01;
-            float baseSize = (outer ? 3.6f : 3.0f) * dp * perspScale * (1f + 0.24f * dofDist);
-            float size = baseSize + e * ((outer ? 7.0f : 8.2f) * dp * (0.76f + 0.34f * depth01));
-
-            // 清晰可辨的暗灰石板双层点阵（内实清晰可见、外虚通透有景深），发声高亮区推至 98%
-            float restAlpha;
-            if (darkTheme) {
-                restAlpha = outer
-                        ? (0.14f + 0.22f * depth01) * (1f - 0.30f * dofDist)
-                        : (0.30f + 0.36f * depth01) * (1f - 0.22f * dofDist);
+            float size, alpha;
+            if (!outer) {
+                size = 1.35f * dp * persp + e * 3.2f * dp;
+                alpha = (darkTheme ? 0.10f : 0.12f) + (darkTheme ? 0.52f : 0.50f) * near;
             } else {
-                restAlpha = outer
-                        ? (0.16f + 0.24f * depth01) * (1f - 0.30f * dofDist)
-                        : (0.36f + 0.38f * depth01) * (1f - 0.22f * dofDist);
+                size = 2.6f * dp * persp + e * 3.0f * dp;
+                alpha = (darkTheme ? 0.05f : 0.06f) + 0.17f * near;
             }
-            float alpha = QuatMath.clamp(restAlpha + e * (outer ? 0.52f : 0.72f), 0.10f, 0.98f);
-
-            // 分段渐变配色：暗灰石板 -> 过渡青/紫光 -> 亮主色/天空色
-            PorterDuffColorFilter cf;
-            if (kind == 0 || e < 0.12f) {
-                cf = cfDarkGray;
-            } else if (e < 0.44f) {
-                cf = (kind == 2) ? cfHeightMid : cfBedMid;
-            } else {
-                cf = (kind == 2) ? cfHeightBright : cfBedBright;
+            if (backHalf) {
+                float dx = dotSX[i] - headCx, dy = dotSY[i] - headCy;
+                if (dx * dx + dy * dy < headR2) alpha *= 0.40f;   // 透过头模看到的背面点：只留一点影子
             }
+            alpha = QuatMath.clamp(alpha + e * (outer ? 0.45f : 0.62f), 0.03f, 0.96f);
 
-            // 声源发声区域叠加宽幅多层渐变柔光晕
-            if (e > 0.18f) {
-                float glowR = size * (outer ? 1.85f : 2.15f);
-                spritePaint.setColorFilter((kind == 2) ? cfHeightBright : cfBedBright);
-                spritePaint.setAlpha((int) (QuatMath.clamp(e * (0.35f + 0.65f * e) * alpha * (darkTheme ? 0.72f : 0.58f), 0f, 0.82f) * 255f));
+            // 发声区域的柔光晕：只给内层、能量够高时才画，强度克制
+            if (!outer && e > 0.35f) {
+                float glowR = size * 2.1f;
+                float ga = (e - 0.35f) / 0.65f * alpha * (darkTheme ? 0.42f : 0.30f);
+                spritePaint.setColorFilter(energyFilter(kind, 1f));
+                spritePaint.setAlpha((int) (QuatMath.clamp(ga, 0f, 0.6f) * 255f));
                 tmpRect.set(dotSX[i] - glowR, dotSY[i] - glowR, dotSX[i] + glowR, dotSY[i] + glowR);
                 canvas.drawBitmap(spriteBokeh, null, tmpRect, spritePaint);
             }
 
-            // 粒子主体
-            spritePaint.setColorFilter(cf);
+            spritePaint.setColorFilter(energyFilter(kind, e));
             spritePaint.setAlpha((int) (alpha * 255f));
             tmpRect.set(dotSX[i] - size, dotSY[i] - size, dotSX[i] + size, dotSY[i] + size);
-            canvas.drawBitmap(bmp, null, tmpRect, spritePaint);
+            canvas.drawBitmap(outer ? spriteBokeh : spriteDot, null, tmpRect, spritePaint);
 
-            // 高能量发声中心叠加珍珠白柔光星核
-            if (!outer && e > 0.50f) {
-                float coreR = size * 0.46f;
+            // 最强的发声中心：小小一点珍珠白高光（只在正面）
+            if (!outer && !backHalf && e > 0.65f) {
+                float coreR = size * 0.45f;
                 spritePaint.setColorFilter(cfCoreWhite);
-                spritePaint.setAlpha((int) (QuatMath.clamp((e - 0.42f) * 1.55f * (0.45f + 0.55f * depth01), 0f, 0.94f) * 255f));
+                spritePaint.setAlpha((int) (QuatMath.clamp((e - 0.65f) * 2.4f, 0f, 0.85f) * 255f));
                 tmpRect.set(dotSX[i] - coreR, dotSY[i] - coreR, dotSX[i] + coreR, dotSY[i] + coreR);
-                canvas.drawBitmap(spriteSharp, null, tmpRect, spritePaint);
+                canvas.drawBitmap(spriteDot, null, tmpRect, spritePaint);
             }
         }
     }
@@ -830,6 +873,7 @@ public final class HeadTrack3DView extends View {
             float lv = spLevel[i];
             boolean sel = (sp.bit == selectedSpeakerBit);
             boolean focused = sel || lv > 0.22f;
+            float dim = (backHalf && !focused) ? 0.55f : 1f;   // 背面没发声的声道整体退后，不和正面抢
             float eff = sel ? 1.0f : lv;
             float depth01 = QuatMath.clamp((cz + R_INNER) / (2f * R_INNER), 0f, 1f);
             float scale = 0.76f + 0.32f * depth01;
@@ -838,7 +882,7 @@ public final class HeadTrack3DView extends View {
             boolean isLfe = (sp.tier == ChannelLayout.TIER_LFE);
             boolean isHeight = (sp.tier == ChannelLayout.TIER_HEIGHT);
             int accent = isLfe ? colLfe : (isHeight ? colHeight : colBed);
-            PorterDuffColorFilter cf = isHeight ? cfHeightBright : cfBedBright;
+            PorterDuffColorFilter cf = energyFilter(isHeight ? 2 : 1, 1f);
 
             // 0) 锁定声道时从人头中心引出清晰定向指示射线，一眼看清该声道空间矢量
             if (sel) {
@@ -871,10 +915,10 @@ public final class HeadTrack3DView extends View {
             // 2) 声道专属精密几何节点（始终清晰呈现，与圆点阵彻底区分）
             float nodeR = (sel ? 7.2f : (4.8f + 2.2f * eff)) * dp * scale;
             float coreR = (sel ? 3.5f : (2.2f + 1.1f * eff)) * dp * scale;
-            int nodeAlpha = (int) (QuatMath.clamp((focused ? 0.82f : 0.48f) + 0.26f * depth01, 0.36f, 1f) * 255f);
+            int nodeAlpha = (int) (QuatMath.clamp((focused ? 0.82f : 0.48f) + 0.26f * depth01, 0.36f, 1f) * 255f * dim);
 
             // 微半透明底衬，让锚点从背后密集点阵中干净浮出
-            fillPaint.setColor(withAlpha(colBg, (int) ((focused ? 215 : 165) * (0.65f + 0.35f * depth01))));
+            fillPaint.setColor(withAlpha(colBg, (int) ((focused ? 215 : 165) * (0.65f + 0.35f * depth01) * dim)));
             if (isHeight) {
                 drawDiamond(canvas, x, y, nodeR, fillPaint);
             } else {
@@ -937,14 +981,14 @@ public final class HeadTrack3DView extends View {
                 int pillFill = darkTheme ? blendColor(colBg, accent, 0.24f) : blendColor(Color.WHITE, accent, 0.11f);
                 badgePaint.setColor(withAlpha(pillFill, (int) (215 + 32 * depth01)));
             } else {
-                badgePaint.setColor(withAlpha(colBg, (int) (135 + 65 * depth01)));
+                badgePaint.setColor(withAlpha(colBg, (int) ((135 + 65 * depth01) * dim)));
             }
             canvas.drawRoundRect(badgeRect, pillH * 0.5f, pillH * 0.5f, badgePaint);
 
             badgePaint.setStyle(Paint.Style.STROKE);
             badgePaint.setStrokeWidth((focused ? 1.1f : 0.75f) * dp);
             badgePaint.setColor(withAlpha(sel ? Color.WHITE : accent,
-                    (int) ((sel ? 220 : (focused ? 175 : 88)) * (0.60f + 0.40f * depth01))));
+                    (int) ((sel ? 220 : (focused ? 175 : 88)) * (0.60f + 0.40f * depth01) * dim)));
             canvas.drawRoundRect(badgeRect, pillH * 0.5f, pillH * 0.5f, badgePaint);
 
             // 胶囊文字
@@ -958,7 +1002,7 @@ public final class HeadTrack3DView extends View {
                 textAlpha = (int) (215 + 40 * depth01);
             } else {
                 textCol = blendColor(colOnSurfaceVariant, accent, 0.28f);
-                textAlpha = (int) (145 + 75 * depth01);
+                textAlpha = (int) ((145 + 75 * depth01) * dim);
             }
             labelPaint.setColor(withAlpha(textCol, textAlpha));
             float baseline = (pillTop + pillBottom - fm.ascent - fm.descent) * 0.5f;
@@ -1186,6 +1230,13 @@ public final class HeadTrack3DView extends View {
                 | (((int) (r * 255f + 0.5f)) << 16)
                 | (((int) (g * 255f + 0.5f)) << 8)
                 | ((int) (b * 255f + 0.5f));
+    }
+
+    private void setSimPoseIfChanged(float y, float p, float r) {
+        if (y == simYaw && p == simPitch && r == simRoll) return;
+        simYaw = y; simPitch = p; simRoll = r;
+        QuatMath.fromEulerDeg(y, p, r, headQ);
+        if (listener != null) listener.onSimEulerChanged(y, p, r);
     }
 
     /** 解锁后演示从接近当前偏航的相位接着走，避免一下跳回 0°。只取主项 82·sin(0.72t) 反解。 */
