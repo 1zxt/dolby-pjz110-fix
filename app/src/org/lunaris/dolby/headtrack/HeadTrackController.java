@@ -114,7 +114,8 @@ public final class HeadTrackController {
     private Sensor activeSensor;
     private boolean sensorRegistered = false;
     private volatile boolean poseLoopRunning = false;
-    private volatile boolean bridgeLoopRunning = false;
+    private volatile boolean bridgeLoopRunning = false;   // 只由主线程改：当前是否想要一条桥
+    private volatile int bridgeGen = 0;                   // 会话编号：旧会话收尾时不会误清新会话的状态
     private volatile boolean bridgeConnected = false;
     private final Object bridgeIoLock = new Object();
     private LocalSocket bridgeSock;
@@ -122,6 +123,13 @@ public final class HeadTrackController {
     private long lastSimPushMs = 0L;
     private final float[] simConjQ = new float[4];
     private final float[] simVec3 = new float[3];
+    // 当前希望耳机保持的声场姿态（stageToHead）。null = 不改动系统声场。桥重连后自动重发。
+    private float[] heldPose = null;
+    private boolean trailingPushPosted = false;
+    private final Runnable trailingPush = () -> {
+        trailingPushPosted = false;
+        sendHeldPose();
+    };
     private boolean polling = false;
     private boolean lastDockVisible = false;
     private UiObserver observer;
@@ -335,24 +343,45 @@ public final class HeadTrackController {
         }
     }
 
-    /** 将模拟的头部姿态（世界系 stageToHead 四元数）推送给系统 Spatializer，实时旋转耳机真实声场（约 30Hz 节流）。 */
+    /**
+     * 将模拟的头部姿态（世界系 stageToHead 四元数）推送给系统 Spatializer，实时旋转耳机真实声场。
+     * 约 30Hz 节流；被节流掉的最后一帧会补发，保证停手/锁定后耳机停在画面上的同一角度。
+     */
     public void pushSimulatedPose(float w, float x, float y, float z) {
+        if (heldPose == null) heldPose = new float[4];
+        heldPose[0] = w; heldPose[1] = x; heldPose[2] = y; heldPose[3] = z;
         if (!bridgeConnected) return;
         long now = android.os.SystemClock.uptimeMillis();
-        if (now - lastSimPushMs < 30L) return;
-        lastSimPushMs = now;
+        long wait = 30L - (now - lastSimPushMs);
+        if (wait > 0L) {
+            if (!trailingPushPosted) {
+                trailingPushPosted = true;
+                main.postDelayed(trailingPush, wait);
+            }
+            return;
+        }
+        sendHeldPose();
+    }
+
+    private void sendHeldPose() {
+        float[] q = heldPose;
+        if (q == null || !bridgeConnected) return;
+        lastSimPushMs = android.os.SystemClock.uptimeMillis();
         // 画面模拟的是 stageToHead；系统 GlobalTransform 需要 headToStage = conj(stageToHead)
-        simConjQ[0] = w; simConjQ[1] = -x; simConjQ[2] = -y; simConjQ[3] = -z;
+        simConjQ[0] = q[0]; simConjQ[1] = -q[1]; simConjQ[2] = -q[2]; simConjQ[3] = -q[3];
         QuatMath.normalize(simConjQ);
         QuatMath.toHeadTrackerVec(simConjQ, simVec3);
-        final String cmd = String.format(Locale.ROOT, "G %.4f %.4f %.4f\n",
-                simVec3[0], simVec3[1], simVec3[2]);
-        sendBridgeCommand(cmd);
+        sendBridgeCommand(String.format(Locale.ROOT, "G %.4f %.4f %.4f\n",
+                simVec3[0], simVec3[1], simVec3[2]));
     }
 
     /** 立即清零系统 Spatializer 的 GlobalTransform，恢复耳机原始声场。 */
     public void clearSimulatedPose() {
         lastSimPushMs = 0L;
+        main.removeCallbacks(trailingPush);
+        trailingPushPosted = false;
+        if (heldPose == null) return;
+        heldPose = null;
         if (bridgeConnected) {
             sendBridgeCommand("C\n");
         }
@@ -430,9 +459,11 @@ public final class HeadTrackController {
     private void startSpatialBridge() {
         if (bridgeLoopRunning) return;
         bridgeLoopRunning = true;
+        final int gen = ++bridgeGen;
         bridgeExec.execute(() -> {
             LocalSocket sock = null;
             try {
+                if (gen != bridgeGen) return;
                 sock = InfoClient.openStream("spatial_bridge");
                 OutputStream os = sock.getOutputStream();
                 BufferedReader br = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.US_ASCII));
@@ -441,13 +472,16 @@ public final class HeadTrackController {
                     throw new java.io.IOException("bridge handshake failed: " + first);
                 }
                 synchronized (bridgeIoLock) {
+                    if (gen != bridgeGen) return;   // 握手期间页面已切走：直接收尾，不接管
                     bridgeSock = sock;
                     bridgeOut = os;
+                    bridgeConnected = true;
                 }
-                bridgeConnected = true;
                 // 原生 60Hz 桥已接管，停止耗电的 dumpsys sensorservice 轮询
                 stopPosePolling();
                 main.post(() -> {
+                    if (gen != bridgeGen) return;
+                    sendHeldPose();   // 重连后把锁定/模拟的声场姿态补回去
                     UiObserver obs = observer;
                     if (obs != null) obs.onStatusChanged();
                 });
@@ -457,7 +491,7 @@ public final class HeadTrackController {
                 }
 
                 String line;
-                while (bridgeLoopRunning && screenVisible && activityResumed && (line = br.readLine()) != null) {
+                while (gen == bridgeGen && (line = br.readLine()) != null) {
                     if (line.length() > 2 && line.charAt(0) == 'P' && line.charAt(1) == ' ') {
                         if (livePaused) continue; // 模拟/演示中忽略回调，避免与 GlobalTransform 反馈环
                         String[] p = line.substring(2).trim().split("\\s+");
@@ -475,28 +509,27 @@ public final class HeadTrackController {
             } catch (Throwable t) {
                 Log.d(TAG, "spatial_bridge ended: " + t.getMessage());
             } finally {
-                bridgeConnected = false;
                 synchronized (bridgeIoLock) {
-                    if (bridgeOut != null) {
-                        try {
-                            bridgeOut.write("C\nQ\n".getBytes(StandardCharsets.US_ASCII));
-                            bridgeOut.flush();
-                        } catch (Throwable ignored) {}
-                    }
-                    bridgeOut = null;
-                    if (bridgeSock != null) {
-                        try { bridgeSock.close(); } catch (Throwable ignored) {}
+                    if (bridgeSock == sock && sock != null) {
+                        bridgeOut = null;
                         bridgeSock = null;
+                        bridgeConnected = false;
                     }
                 }
                 if (sock != null) {
+                    try {
+                        sock.getOutputStream().write("C\nQ\n".getBytes(StandardCharsets.US_ASCII));
+                        sock.getOutputStream().flush();
+                    } catch (Throwable ignored) {}
                     try { sock.close(); } catch (Throwable ignored) {}
                 }
-                bridgeLoopRunning = false;
-                // 若页面仍在前台且非暂停，无缝回退到 headpose 轮询兜底
+                // 只有本会话仍是当前会话（桥意外断开）时才改状态；被 stop 掉的旧会话什么都不碰
                 main.post(() -> {
+                    if (gen != bridgeGen) return;
+                    bridgeLoopRunning = false;
                     UiObserver obs = observer;
                     if (obs != null) obs.onStatusChanged();
+                    // 若页面仍在前台且非暂停，无缝回退到 headpose 轮询兜底
                     if (screenVisible && activityResumed && !livePaused && !bridgeConnected) {
                         startSensor();
                         if (!sensorRegistered) startPosePolling();
@@ -508,20 +541,25 @@ public final class HeadTrackController {
 
     private void stopSpatialBridge() {
         bridgeLoopRunning = false;
-        bridgeConnected = false;
+        bridgeGen++;
+        final LocalSocket sock;
+        final OutputStream out;
         synchronized (bridgeIoLock) {
-            if (bridgeOut != null) {
-                try {
-                    bridgeOut.write("C\nQ\n".getBytes(StandardCharsets.US_ASCII));
-                    bridgeOut.flush();
-                } catch (Throwable ignored) {}
-                bridgeOut = null;
-            }
-            if (bridgeSock != null) {
-                try { bridgeSock.close(); } catch (Throwable ignored) {}
-                bridgeSock = null;
-            }
+            bridgeConnected = false;
+            sock = bridgeSock;
+            out = bridgeOut;
+            bridgeSock = null;
+            bridgeOut = null;
         }
+        if (sock == null) return;
+        // 写和关都放到命令线程，不在主线程做 socket I/O；关掉后读线程的 readLine 立即返回
+        bridgeCmdExec.execute(() -> {
+            try {
+                out.write("C\nQ\n".getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+            } catch (Throwable ignored) {}
+            try { sock.close(); } catch (Throwable ignored) {}
+        });
     }
 
     private void fetchSensorNameOnceAsync() {

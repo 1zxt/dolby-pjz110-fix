@@ -4,6 +4,9 @@
 //   files <进程>                               该应用和系统播放服务在公共存储里开着的音频文件（只给编号，不给名字）
 //   open <进程> <描述符> <编号>                 把其中一个文件以只读方式交给 App 去认格式
 //   quiet                                      关掉“杜比后台服务”那条通知
+//   spatial_bridge                             拉起 SpatialBridge 长连接：读系统头部姿态；按 App 指令回正、
+//                                              或临时旋转耳机里的声场（setSpatializerGlobalTransform）。
+//                                              这是唯一会改动系统声场的命令；断开、退出或被杀时自动清零复原。
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif

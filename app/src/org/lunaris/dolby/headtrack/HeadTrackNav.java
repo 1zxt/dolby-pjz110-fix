@@ -1,6 +1,8 @@
 package org.lunaris.dolby.headtrack;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.HapticFeedbackConstants;
 import androidx.compose.foundation.DarkThemeKt;
 import androidx.compose.foundation.layout.SizeKt;
@@ -37,6 +39,8 @@ public final class HeadTrackNav {
     private static volatile int currentPagerPage = 0;
     private static volatile HeadTrackPageView activeView;
     private static final Map<String, Method> colorMethods = new HashMap<>();
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static boolean fallbackPosted;
 
     private HeadTrackNav() {}
 
@@ -94,9 +98,16 @@ public final class HeadTrackNav {
         boolean visible = Boolean.TRUE.equals(dockVisibleState.getValue());
         boolean selected = !isHome && !isEq && !isAdv;
 
-        // 边界保护：如果正停留在第 4 页时头部追踪关闭，立刻切回首页
+        // 边界保护：如果正停留在第 4 页时头部追踪关闭，切回首页。
+        // 导航是副作用，不能在组合过程中直接做：投递到主线程下一帧执行，并去重，避免每次重组都触发一次。
         if (!visible && selected) {
-            onNavigate.invoke("settings");
+            if (!fallbackPosted) {
+                fallbackPosted = true;
+                MAIN.post(() -> {
+                    fallbackPosted = false;
+                    if (!Boolean.TRUE.equals(dockVisibleState.getValue())) onNavigate.invoke("settings");
+                });
+            }
             return;
         }
         if (!visible) return;

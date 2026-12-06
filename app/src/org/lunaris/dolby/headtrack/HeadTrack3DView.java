@@ -133,6 +133,9 @@ public final class HeadTrack3DView extends View {
     private boolean dragging;
     private long lastTapMs;
     private Listener listener;
+    // 声道锁定：点击胶囊后把（模拟的）头转向该声道，耳机联动时声场也一起转过去。LFE 没有方向，只高亮不锁定。
+    private boolean lockActive = false;
+    private float lockYaw = 0f, lockPitch = 0f;
 
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
@@ -297,6 +300,37 @@ public final class HeadTrack3DView extends View {
         }
     }
 
+    /** 当前是否锁定了某个有方向的声道。 */
+    public boolean isLocked() {
+        return lockActive;
+    }
+
+    /** 锁定声道对应的头部朝向（度）：[yaw, pitch]，yaw 正=左转，pitch 正=抬头。 */
+    public void getLockEuler(float[] out) {
+        out[0] = lockYaw;
+        out[1] = lockPitch;
+    }
+
+    /** 当前模拟姿态（度）：[yaw, pitch, roll]。 */
+    public void getSimEuler(float[] out) {
+        out[0] = simYaw;
+        out[1] = simPitch;
+        out[2] = simRoll;
+    }
+
+    /** 解除声道锁定与高亮（不回调 listener，由调用方自己更新界面）。 */
+    public void clearLock() {
+        lockActive = false;
+        selectedSpeakerBit = 0L;
+        invalidate();
+    }
+
+    private void unlockByUser() {
+        if (selectedSpeakerBit == 0L && !lockActive) return;
+        clearLock();
+        if (listener != null) listener.onSpeakerSelected(null);
+    }
+
     public void setModes(boolean sim, boolean demo, int camPreset, boolean headLocked) {
         boolean demoJustOn = demo && !this.autoDemo;
         this.simMode = sim;
@@ -359,6 +393,7 @@ public final class HeadTrack3DView extends View {
                 }
                 if (dragging) {
                     if (simMode && !autoDemo) {
+                        unlockByUser();   // 手动拖头 = 放弃锁定，交还手指控制
                         // 在头部锁定模式下，左右滑动让球面点阵自然跟手指方向转动，直觉一致
                         float sign = headLockedView
                                 ? ((cameraPreset == CAM_PORTRAIT_34) ? -1f : 1f)
@@ -387,6 +422,7 @@ public final class HeadTrack3DView extends View {
                         userCamYawOff = 0f;
                         userCamPitchOff = 0f;
                         if (simMode && !autoDemo) {
+                            unlockByUser();
                             simYaw = 0f; simPitch = 0f; simRoll = 0f;
                             QuatMath.identity(headQ);
                             if (listener != null) listener.onSimEulerChanged(0f, 0f, 0f);
@@ -438,9 +474,15 @@ public final class HeadTrack3DView extends View {
         if (hit != null) {
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             selectedSpeakerBit = (selectedSpeakerBit == hit.bit) ? 0L : hit.bit;
+            lockActive = selectedSpeakerBit != 0L && ChannelLayout.lockable(hit);
+            if (lockActive) {
+                lockYaw = ChannelLayout.faceYawDeg(hit);
+                lockPitch = ChannelLayout.facePitchDeg(hit);
+            }
             if (listener != null) listener.onSpeakerSelected(selectedSpeakerBit == 0L ? null : hit);
         } else if (selectedSpeakerBit != 0L) {
             selectedSpeakerBit = 0L;
+            lockActive = false;
             if (listener != null) listener.onSpeakerSelected(null);
         }
     }
@@ -456,7 +498,21 @@ public final class HeadTrack3DView extends View {
         float tSec = SystemClock.uptimeMillis() * 0.001f;
 
         // 1) 自动环视演示动画（平滑大角度左右环视 + 柔和仰俯，联动耳机听感时声场移动层次极清晰）
-        if (autoDemo) {
+        if (lockActive && (simMode || autoDemo)) {
+            // 锁定声道：模拟头平滑转向该声道并停住（演示暂停），停稳后不再重复推送
+            float ny = lerpAngle(simYaw, lockYaw, 0.12f);
+            float np = simPitch + (lockPitch - simPitch) * 0.12f;
+            float nr = simRoll * 0.88f;
+            if (Math.abs(wrap180(lockYaw - ny)) < 0.05f && Math.abs(lockPitch - np) < 0.05f && Math.abs(nr) < 0.05f) {
+                ny = lockYaw; np = lockPitch; nr = 0f;
+            }
+            if (ny != simYaw || np != simPitch || nr != simRoll) {
+                simYaw = ny; simPitch = np; simRoll = nr;
+                QuatMath.fromEulerDeg(ny, np, nr, headQ);
+                if (listener != null) listener.onSimEulerChanged(ny, np, nr);
+            }
+            if (autoDemo) demoStartMs = SystemClock.uptimeMillis() - demoPhaseMs(simYaw);
+        } else if (autoDemo) {
             float t = (SystemClock.uptimeMillis() - demoStartMs) * 0.001f;
             float yDeg = 82f * (float) Math.sin(t * 0.72f) + 12f * (float) Math.sin(t * 1.44f);
             float pDeg = 15f * (float) Math.sin(t * 0.54f + 0.6f);
@@ -1130,6 +1186,12 @@ public final class HeadTrack3DView extends View {
                 | (((int) (r * 255f + 0.5f)) << 16)
                 | (((int) (g * 255f + 0.5f)) << 8)
                 | ((int) (b * 255f + 0.5f));
+    }
+
+    /** 解锁后演示从接近当前偏航的相位接着走，避免一下跳回 0°。只取主项 82·sin(0.72t) 反解。 */
+    private static long demoPhaseMs(float yawDeg) {
+        float r = QuatMath.clamp(yawDeg / 82f, -1f, 1f);
+        return (long) (Math.asin(r) / 0.72 * 1000.0);
     }
 
     private static float wrap180(float deg) {

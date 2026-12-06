@@ -24,6 +24,7 @@ public final class HeadTrackTest {
         testSpatialStatus();
         testChannelLayout();
         testQuatMath();
+        testChannelLock();
         testHeadMesh();
         System.out.println("头部追踪合计：通过 " + pass + "，失败 " + fail);
         if (fail != 0) System.exit(1);
@@ -139,6 +140,45 @@ public final class HeadTrackTest {
         QuatMath.toHeadTrackerVec(qRt, vOut);
         check("QuatMath 头追轴角往返互逆",
                 near(vIn[0], vOut[0], 1e-4f) && near(vIn[1], vOut[1], 1e-4f) && near(vIn[2], vOut[2], 1e-4f));
+    }
+
+    /** 锁定声道 = 头转向它：把声道方向变换到头部坐标系后应在正前方（-Z），仰角超过 45° 的只差被截掉的那部分。 */
+    private static void testChannelLock() {
+        float[] q = new float[4];
+        float[] m = new float[9];
+        float[] c = new float[4];
+        boolean allFront = true;
+        String bad = "";
+        for (ChannelLayout.Speaker sp : ChannelLayout.fromMask(ChannelLayout.MASK_7_1_4)) {
+            if (!ChannelLayout.lockable(sp)) continue;
+            QuatMath.fromEulerDeg(ChannelLayout.faceYawDeg(sp), ChannelLayout.facePitchDeg(sp), 0f, q);
+            QuatMath.conjugate(q, c);              // 与 3D 视图一致：headToStage = conj(stageToHead)
+            QuatMath.toMatrix3(c, m);
+            float hx = m[0] * sp.ux + m[1] * sp.uy + m[2] * sp.uz;
+            float hy = m[3] * sp.ux + m[4] * sp.uy + m[5] * sp.uz;
+            float hz = m[6] * sp.ux + m[7] * sp.uy + m[8] * sp.uz;
+            if (!(near(hx, 0f, 0.01f) && near(hy, 0f, 0.01f) && near(hz, -1f, 0.01f))) {
+                allFront = false;
+                bad += sp.code + " ";
+            }
+        }
+        check("声道锁定：转头后被锁声道正对鼻尖" + (bad.isEmpty() ? "" : "（偏了：" + bad.trim() + "）"), allFront);
+        boolean lfeSkipped = true;
+        for (ChannelLayout.Speaker sp : ChannelLayout.fromMask(ChannelLayout.MASK_7_1_4)) {
+            if (sp.bit == ChannelLayout.BIT_LFE) lfeSkipped = !ChannelLayout.lockable(sp);
+        }
+        check("声道锁定：LFE 只高亮不锁定", lfeSkipped);
+        ChannelLayout.Speaker l = ChannelLayout.REFERENCE_7_1_4[0];
+        check("声道锁定：左前声道对应向左转 30°", near(ChannelLayout.faceYawDeg(l), 30f, 0.01f));
+        // 推给耳机的是 conj(q)，往返后仍是同一个转角
+        QuatMath.fromEulerDeg(ChannelLayout.faceYawDeg(l), 0f, 0f, q);
+        QuatMath.conjugate(q, c);
+        float[] v = new float[3];
+        QuatMath.toHeadTrackerVec(c, v);
+        QuatMath.fromHeadTrackerVec(v[0], v[1], v[2], q);
+        float[] deg = new float[3];
+        QuatMath.toEulerDeg(q, deg);
+        check("声道锁定：推给耳机的变换往返一致（-30° Yaw）", near(deg[0], -30f, 0.2f));
     }
 
     private static void testHeadMesh() {

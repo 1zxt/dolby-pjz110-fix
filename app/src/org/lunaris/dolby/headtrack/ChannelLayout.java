@@ -142,6 +142,24 @@ public final class ChannelLayout {
         return bed + "." + lfe + (top > 0 ? "." + top : "");
     }
 
+    /** 能否锁定朝向：LFE 没有方向感，只高亮不锁定。 */
+    public static boolean lockable(Speaker sp) {
+        return sp != null && sp.tier != TIER_LFE;
+    }
+
+    /** 面向该声道的头部偏航（度）。方位 负=左，而偏航 正=左转，所以取反，结果在 (-180, 180]。 */
+    public static float faceYawDeg(Speaker sp) {
+        float d = -sp.azimuthDeg % 360f;
+        if (d > 180f) d -= 360f;
+        if (d <= -180f) d += 360f;
+        return d;
+    }
+
+    /** 面向该声道的头部俯仰（度）。正=抬头；限制在与手动拖拽一致的 ±45°。 */
+    public static float facePitchDeg(Speaker sp) {
+        return Math.max(-45f, Math.min(45f, sp.elevationDeg));
+    }
+
     public static int[] tierCounts(long mask) {
         long m = (mask == 0L || (((mask >>> 30) & 3L) != 0L)) ? MASK_7_1_4 : (mask & 0x3fffffffL);
         int lfe = Long.bitCount(m & 0x800008L);

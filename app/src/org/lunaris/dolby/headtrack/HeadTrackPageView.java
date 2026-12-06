@@ -68,6 +68,7 @@ public final class HeadTrackPageView extends ScrollView implements HeadTrackCont
     private boolean pageSelected = false;
     private ChannelLayout.Speaker selectedSpeaker = null;
     private final float[] tmpSimQ = new float[4];
+    private final float[] tmpEuler = new float[3];
 
     // 动态 Material 3 色板
     private int cSurfaceContainer = 0xFF1A1B20;
@@ -180,6 +181,9 @@ public final class HeadTrackPageView extends ScrollView implements HeadTrackCont
             v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             ctrl.clearSimulatedPose();
             ctrl.recenter();
+            stage3d.clearLock();
+            selectedSpeaker = null;
+            updateStageHint();
             if (simMode || autoDemo) {
                 stage3d.setSimEuler(0f, 0f, 0f);
                 updateAngles(0f, 0f, 0f);
@@ -232,7 +236,7 @@ public final class HeadTrackPageView extends ScrollView implements HeadTrackCont
             @Override
             public void onSimEulerChanged(float y, float p, float r) {
                 updateAngles(y, p, r);
-                if ((simMode || autoDemo) && driveHeadsetAudio && ctrl.isBridgeConnected()) {
+                if ((simMode || autoDemo) && driveHeadsetAudio) {   // 桥没连上时只记下姿态，连上后自动补发
                     QuatMath.fromEulerDeg(y, p, r, tmpSimQ);
                     ctrl.pushSimulatedPose(tmpSimQ[0], tmpSimQ[1], tmpSimQ[2], tmpSimQ[3]);
                 }
@@ -241,6 +245,7 @@ public final class HeadTrackPageView extends ScrollView implements HeadTrackCont
             @Override
             public void onSpeakerSelected(ChannelLayout.Speaker sp) {
                 selectedSpeaker = sp;
+                applyHeadsetDrive();
                 updateStageHint();
             }
         });
@@ -395,10 +400,9 @@ public final class HeadTrackPageView extends ScrollView implements HeadTrackCont
         swDriveTitle = new TextView(c); swDriveSub = new TextView(c); swDriveAudio = new M3Switch(c);
         ctrlCard.addView(makeSwitchRow(c, swDriveTitle, swDriveSub, swDriveAudio,
                 zh ? "同步驱动耳机听感（Root）" : "Drive headset audio (Root)",
-                zh ? "模拟或自动演示时实时旋转耳机真实声场，关闭/切离页面自动复原" : "Rotate live Spatializer soundstage in your earbuds during sim/demo",
+                zh ? "模拟、自动演示或锁定声道时实时旋转耳机真实声场，关闭/切离页面自动复原" : "Rotate the live Spatializer soundstage in your earbuds during sim/demo or channel lock",
                 on -> {
                     driveHeadsetAudio = on;
-                    if (!on) ctrl.clearSimulatedPose();
                     syncModesToStage();
                 }));
 
@@ -484,13 +488,34 @@ public final class HeadTrackPageView extends ScrollView implements HeadTrackCont
 
         boolean effectiveSim = simMode || !ctrl.hasHeadTrackerSensor();
         ctrl.setLivePaused(simMode || autoDemo);
-        if (!(simMode || autoDemo) || !driveHeadsetAudio) {
-            ctrl.clearSimulatedPose();
-        }
         stage3d.setModes(effectiveSim, autoDemo, camPreset, !fixedStageMode);
+        applyHeadsetDrive();
         stage3d.setAudioPlaying(ctrl.isAudioPlaying());
         updateStatusBadge();
         updateStageHint();
+    }
+
+    /**
+     * 统一决定耳机声场该怎么转：
+     * - 没开“同步驱动”：清零
+     * - 模拟/演示：先推一次当前模拟姿态，之后由 onSimEulerChanged 持续推（锁定时模拟头会自己转向该声道）
+     * - 实时追踪 + 锁定了声道：把声场转到“正对该声道”，真实转头仍叠加在上面
+     * - 其余：清零
+     */
+    private void applyHeadsetDrive() {
+        if (!driveHeadsetAudio) {
+            ctrl.clearSimulatedPose();
+        } else if (simMode || autoDemo) {
+            stage3d.getSimEuler(tmpEuler);
+            QuatMath.fromEulerDeg(tmpEuler[0], tmpEuler[1], tmpEuler[2], tmpSimQ);
+            ctrl.pushSimulatedPose(tmpSimQ[0], tmpSimQ[1], tmpSimQ[2], tmpSimQ[3]);
+        } else if (stage3d.isLocked()) {
+            stage3d.getLockEuler(tmpEuler);
+            QuatMath.fromEulerDeg(tmpEuler[0], tmpEuler[1], 0f, tmpSimQ);
+            ctrl.pushSimulatedPose(tmpSimQ[0], tmpSimQ[1], tmpSimQ[2], tmpSimQ[3]);
+        } else {
+            ctrl.clearSimulatedPose();
+        }
     }
 
     /** 由 Compose 宿主在页面选中/切走时调用，确保非当前页零传感器与零渲染耗电。 */
