@@ -11,6 +11,7 @@
   主页轮播    ProfileCarousel 跟上当前音效（CarouselSync），滚动重建时不再把旧页写回去
   均衡器曲线  长按控制点后才能拖，上下滑页面时不误拖
   头部追踪    NavigationKt / FloatingNavToolbarKt 接入第 4 页“追踪”（HeadTrackNav）
+  翻页手感    底栏切页改用 300 ms 缓动；主界面翻页和场景轮播要更明显的横向手势才开始，斜着上下滑不再被翻页抢走（PagerFeel）
   版本号      5 -> 13（签名换了，系统靠更高的版本号才会换掉旧的）
 """
 import glob, hashlib, os, re, shutil, struct, subprocess, sys, zipfile
@@ -170,6 +171,25 @@ SMALI = [
      r'    invoke-static/range {p0 .. p16}, Lorg/lunaris/dolby/ui/components/FloatingNavToolbarKt;->NavToolbarItem-LlKo8No(Landroidx/compose/ui/graphics/vector/ImageVector;Ljava/lang/String;ZJJJJLkotlin/jvm/functions/Function0;Landroidx/compose/ui/Modifier;ZLandroidx/compose/runtime/Composer;II)V\n\n'
      r'    return-void\n'
      r'.end method\n\n\1'),
+    # 翻页手感（说明见 app/src/org/lunaris/dolby/fix/PagerFeel.java）：
+    # 底栏切页的四处 animateScrollToPage（含上面加的“追踪”）改用 300 ms 缓动，参数完全相同，只换调用的方法
+    ('org/lunaris/dolby/ui/screens/NavigationKt$MainPagerScreen$2$2$1$1$1.smali', ' invokeSuspend(Ljava/lang/Object;)Ljava/lang/Object;',
+     r'Landroidx/compose/foundation/pager/PagerState;->animateScrollToPage\$default\(',
+     r'Lorg/lunaris/dolby/fix/PagerFeel;->animateScrollToPage(', 4),
+    # 主界面四页的 HorizontalPager：前后包一层，翻页本身换成加倍的触摸阈值，页面内容（v19）里换回原来的
+    ('org/lunaris/dolby/ui/screens/NavigationKt.smali', ' MainPagerScreen(',
+     r'(    invoke-static/range \{v5 \.\. v23\}, Landroidx/compose/foundation/pager/PagerKt;->HorizontalPager--8jOkeI\([^\n]+\n)',
+     r'    invoke-static/range {v19 .. v20}, Lorg/lunaris/dolby/fix/PagerFeel;->enter(Lkotlin/jvm/functions/Function4;Landroidx/compose/runtime/Composer;)Lkotlin/jvm/functions/Function4;\n\n'
+     r'    move-result-object v19\n\n'
+     r'\1\n'
+     r'    invoke-static/range {v20 .. v20}, Lorg/lunaris/dolby/fix/PagerFeel;->exit(Landroidx/compose/runtime/Composer;)V\n'),
+    # 主页场景轮播的 HorizontalPager：同上（内容 v14，Composer v15）
+    ('org/lunaris/dolby/ui/components/ProfileCarouselKt.smali', ' ProfileCarousel$lambda$6(',
+     r'(    invoke-static/range \{v0 \.\. v18\}, Landroidx/compose/foundation/pager/PagerKt;->HorizontalPager--8jOkeI\([^\n]+\n)',
+     r'    invoke-static {v14, v15}, Lorg/lunaris/dolby/fix/PagerFeel;->enter(Lkotlin/jvm/functions/Function4;Landroidx/compose/runtime/Composer;)Lkotlin/jvm/functions/Function4;\n\n'
+     r'    move-result-object v14\n\n'
+     r'\1\n'
+     r'    invoke-static {v15}, Lorg/lunaris/dolby/fix/PagerFeel;->exit(Landroidx/compose/runtime/Composer;)V\n'),
 ]
 
 
@@ -223,14 +243,15 @@ def patch_manifest(b):
 
 
 def patch_smali(d):
-    for f, method, find, repl in SMALI:
+    for f, method, find, repl, *count in SMALI:
+        want = count[0] if count else 1     # 第 5 项（可选）：这个方法里应当改几处
         p = d / f
         s = p.read_text(encoding='utf-8')
         i = next(m.start() for m in re.finditer(r'^\.method[^\n]*$', s, re.M) if method in s[m.start():m.end()])
         j = s.index('.end method', i)
         new, n = re.subn(find, repl, s[i:j])
-        if n != 1:
-            sys.exit('%s %s：要改的地方找到 %d 处' % (f, method, n))
+        if n != want:
+            sys.exit('%s %s：要改的地方找到 %d 处（应为 %d 处）' % (f, method, n, want))
         p.write_text(s[:i] + new + s[j:], encoding='utf-8', newline='\n')
 
 
