@@ -6,7 +6,7 @@
 
 面向 **一加 13（PJZ110）· Android 17（ColorOS 17）· KernelSU + NoMount** 的杜比全景声模块修复、二进制补丁与构建源码。
 
-当前版本：`1.5.4`（`versionCode 133`）。原模块作者：科比；修复与增强：Andrea-lyz。
+当前版本：`1.5.5`（`versionCode 134`）。已适配系统：`PJZ110_17.0.1.202(CN01)`、`PJZ110_17.0.2.300(CN01)`。原模块作者：科比；修复与增强：Andrea-lyz。
 
 > **免责声明与版权说明**：本仓库 Git 源码树包含原创的补丁代码、脚本、测试工具与文档，以及 `module/hrir/` 下的第三方头部模型数据（SADIE II：Apache 2.0；FABIAN：CC BY-NC-SA 4.0，仅限非商业使用，详见 [`module/hrir/NOTICE.txt`](module/hrir/NOTICE.txt)）；**不包含**签名私钥、OEM 系统库及 OPLUS 原厂空间音频数据（头部模型在手机上以原厂文件为底拼接）。科比原模块底包另附于 [upstream-base Release](https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/tag/upstream-base) 供本地复现构建使用，版权归原作者及杜比/OEM 厂商所有。
 
