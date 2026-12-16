@@ -388,6 +388,13 @@ ok '卸载：你自己装的 App 不动，也不碰音效中心' '[ -e "$ROOT/ap
 PL=system_ext/lib64/liboplusmediaplayerservice.so
 NU=system/lib64/libmediaplayerservice.so
 WITH_NU=
+NUV=17.0.1.202   # 模拟的系统版本：17.0.1.202 或 17.0.2.300
+nuv() { # 这个版本的代码段位置、调用处、补丁放哪、改好的调用指令
+  case $NUV in
+    17.0.1.202) NT=0007b000 NC=d62d8 NA=17e580 NB=aaa00294 ;;
+    17.0.2.300) NT=0007c000 NC=d74b0 NA=17f760 NB=aca00294 ;;
+  esac
+}
 nhex() { dd if="$ROOT/proc/77/mem" bs=1 skip=$((0x4100000 + 0x$1)) count=${2:-4} 2>/dev/null | od -An -v -tx1 | tr -d ' \n'; }
 nput() { printf "$2" | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x4100000 + 0x$1)) conv=notrunc 2>/dev/null; }
 hex() { dd if="$ROOT/proc/77/mem" bs=1 skip=$((0x4000000 + 0x$1)) count=4 2>/dev/null | od -An -tx1 | tr -d ' \n'; }
@@ -400,11 +407,13 @@ fresh_player() { # 系统播放器刚启动：内存里是原来的指令
   printf '\340\004\000\064' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401bdfc)) conv=notrunc 2>/dev/null
   { echo "04000000-0400e000 r--p 00000000 fe:14 1 $ROOT/$PL"; echo "0400e000-04021000 r-xp 0000e000 fe:14 1 $ROOT/$PL"; } > "$ROOT/proc/77/maps"
   if [ -n "$WITH_NU" ]; then
-    mkdir -p "$ROOT/system/lib64"; echo nu > "$ROOT/$NU"
-    sed -i "s/^NUPLAYER_STOCK=.*/NUPLAYER_STOCK=$(h "$ROOT/$NU")/" "$D/stock.conf"
+    nuv; mkdir -p "$ROOT/system/lib64"; echo "nu $NUV" > "$ROOT/$NU"
+    # 只把这个版本登记的校验值换成假库的，其他版本照旧
+    sed -i "/^NUPLAYER_STOCK=/s/[0-9a-f]\{64\}:$NT:$NUV/$(h "$ROOT/$NU"):$NT:$NUV/" "$D/stock.conf"
     truncate -s $((0x4300000)) "$ROOT/proc/77/mem"
-    nput d62d8 '\150\007\111\071'
-    { echo "04100000-0417b000 r--p 00000000 fe:14 2 $ROOT/$NU"; echo "0417b000-0427f000 r-xp 0007b000 fe:14 2 $ROOT/$NU"; } >> "$ROOT/proc/77/maps"
+    nput $NC '\150\007\111\071'
+    printf '%08x-%08x r--p 00000000 fe:14 2 %s\n%08x-%08x r-xp %s fe:14 2 %s\n' $((0x4100000)) $((0x4100000 + 0x$NT)) "$ROOT/$NU" \
+      $((0x4100000 + 0x$NT)) $((0x4100000 + 0x$NT + 0x104000)) $NT "$ROOT/$NU" >> "$ROOT/proc/77/maps"
   fi
   sed -i '/svc_debug_pid.media=/d' "$ROOT/props"; echo init.svc_debug_pid.media=77 >> "$ROOT/props"
 }
@@ -454,9 +463,16 @@ ok 'AC3：不影响稳定检查' 'grep -q STABLE "$D/.runtime/service.log"'
 # 系统播放器 12 声道
 WITH_NU=1
 NUCODE=$(od -An -v -tx1 "$HERE/patch/out/nuplayer.bin" | tr -d ' \n')
-nfixed() { [ "$(nhex d62d8)" = aaa00294 ] && [ "$(nhex 17e580 72)" = "$NUCODE" ]; }
-nclean() { [ "$(nhex d62d8)" = 68074939 ]; }
-ok '空间音频：指令表里最后才改调用的地方' '[ "$(tail -n 1 "$TPL/nuplayer.tsv" | cut -f1-3 | tr "\t" " ")" = "d62d8 68074939 aaa00294" ] && [ "$(wc -l < "$TPL/nuplayer.tsv")" = 18 ] && ! head -n 17 "$TPL/nuplayer.tsv" | cut -f1 | grep -qv ^17e5'
+nfixed() { [ "$(nhex $NC)" = $NB ] && [ "$(nhex $NA 72)" = "$NUCODE" ]; }
+nclean() { [ "$(nhex $NC)" = 68074939 ]; }
+ntab() { # 系统版本 补丁放哪的前缀 调用处 改好的调用指令
+  t="$TPL/nuplayer-$1.tsv"
+  [ "$(tail -n 1 "$t" | cut -f1-3 | tr "\t" " ")" = "$3 68074939 $4" ] && [ "$(wc -l < "$t")" = 18 ] && ! head -n 17 "$t" | cut -f1 | grep -qv "^$2"
+}
+ok '空间音频：指令表里最后才改调用的地方（17.0.1.202）' 'ntab 17.0.1.202 17e5 d62d8 aaa00294'
+ok '空间音频：指令表里最后才改调用的地方（17.0.2.300）' 'ntab 17.0.2.300 17f7 d74b0 aca00294'
+ok '空间音频：两版补丁代码相同，只是位置不同' '[ "$(head -n 17 "$TPL/nuplayer-17.0.1.202.tsv" | cut -f2-)" = "$(head -n 17 "$TPL/nuplayer-17.0.2.300.tsv" | cut -f2-)" ]'
+ok '空间音频：两个版本都登记了' '[ "$(sed -n "s/^NUPLAYER_STOCK=\"\(.*\)\"$/\1/p" "$TPL/stock.conf" | tr " " "\n" | cut -d: -f2- | tr "\n" " ")" = "0007b000:17.0.1.202 0007c000:17.0.2.300 " ] && [ ! -e "$TPL/nuplayer.tsv" ]'
 pl; play 20
 ok '空间音频：两个库都改好' 'fixed && nfixed && plog "空间音频：OK 已修改 18 处" && plog "s OK 已修改 2 处"'
 ok '空间音频：其他位置没动' '[ "$(tr -d "\000" < "$ROOT/proc/77/mem" | wc -c)" = $((4 + 4 + $(tr -d "\000" < "$HERE/patch/out/nuplayer.bin" | wc -c))) ]'
@@ -474,6 +490,16 @@ pl; nput 17e590 '\001'; play 20
 ok '空间音频：空白处不空就不改' 'fixed && nclean && [ "$(nhex 17e580)" = 00000000 ] && plog "空间音频：SKIP 内容和预期不同：17e590"'
 pl; nput d62d8 '\001'; play 20
 ok '空间音频：调用处对不上就不改' 'fixed && [ "$(nhex 17e580)" = 00000000 ] && plog "空间音频：SKIP 内容和预期不同：d62d8"'
+# 系统更新到 17.0.2.300：库挪了位置，用那一版的指令表
+NUV=17.0.2.300
+pl; play 20
+ok '17.0.2.300：两个库都改好' 'fixed && nfixed && plog "空间音频：OK 已修改 18 处"'
+ok '17.0.2.300：旧版的位置一个字节都没动' '[ "$(nhex d62d8)" = 00000000 ] && [ "$(nhex 17e580 72 | tr -d 0)" = "" ] && [ "$(tr -d "\000" < "$ROOT/proc/77/mem" | wc -c)" = $((4 + 4 + $(tr -d "\000" < "$HERE/patch/out/nuplayer.bin" | wc -c))) ]'
+pl; nput 17f770 '\001'; play 20
+ok '17.0.2.300：空白处不空就不改' 'fixed && nclean && [ "$(nhex 17f760)" = 00000000 ] && plog "空间音频：SKIP 内容和预期不同：17f770"'
+pl; echo other > "$ROOT/$NU"; play 20
+ok '17.0.2.300：库再变就只跳过这一项' 'fixed && nclean && plog "空间音频：SKIP 系统播放器和适配的版本不同"'
+NUV=17.0.1.202; nuv
 pl; echo other > "$ROOT/$PL"; play 20
 ok '空间音频：AC3 那项跳过不影响这项' 'untouched && nfixed'
 pl; for t in 20 30 40 50; do fresh_player; play $t; done

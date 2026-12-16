@@ -90,19 +90,25 @@ if [ "$(sha /system_ext/lib64/liboplusmediaplayerservice.so)" = "$PLAYER_STOCK" 
 else
     ui_print '- 系统播放器和适配的版本不同，不修 AC3，其他功能照常'
 fi
-if [ "$(sha /system/lib64/libmediaplayerservice.so)" = "$NUPLAYER_STOCK" ]; then
+# 认得的版本见 stock.conf 的 NUPLAYER_STOCK（校验值:代码段位置:系统版本）
+nu=$(sha /system/lib64/libmediaplayerservice.so)
+case " $NUPLAYER_STOCK" in *" ${nu:-none}:"*) nu_ok=1 ;; *) nu_ok= ;; esac
+if [ -n "$nu_ok" ]; then
     ui_print '- 配合手机自带的空间音频，可在 config.conf 里关'
     ui_print '- AC4 在耳机空间音频开着时输出 7.1.4，转头有效，可在 config.conf 里关'
 else
     ui_print '- 系统播放器和适配的版本不同，空间音频不给 12 声道，其他功能照常'
 fi
 ui_print '- 耳机空间音频默认用 SADIE II D2 头部模型，转头更平滑；可在杜比 App → 高级里换回原厂'
-# 已装本模块时读到的是改好的副本，也算正常
-if grep -qE "^(STOCK_SHA|OUT_SHA1|OUT_SHA2|OUT_SHA3)=$(sha /system/lib64/libwilhelm.so) " "$MODPATH/atmosgame.sh"; then
+# 已装本模块时读到的是改好的副本，也算正常；档位 3（官方路线）还要 AudioFlinger 是认得的版本
+game=$(sed -n 's/^ATMOS_GAME=\([0-3]\).*/\1/p' "$MODPATH/config.conf" | tail -n 1)
+if ! grep -qE "^(STOCK_SHA|OUT_SHA1|OUT_SHA2|OUT_SHA3)=$(sha /system/lib64/libwilhelm.so) " "$MODPATH/atmosgame.sh"; then
+    ui_print '- 系统 OpenSL ES 库和适配的版本不同，游戏杜比全景声不改，其他功能照常'
+elif [ "$game" = 3 ] && ! grep -qE "^AF_(STOCK|OUT)_[0-9]+=$(sha /system/lib64/libaudioflinger.so) " "$MODPATH/atmosgame.sh"; then
+    ui_print '- 系统 AudioFlinger 库和适配的版本不同，游戏杜比全景声不改，其他功能照常'
+else
     ui_print '- 游戏（如三角洲行动）可开杜比全景声，由杜比游戏音效渲染（和原生杜比机一样），可在 config.conf 里改'
     ui_print '  （别在 NoMount 里排除游戏、也别给游戏开“卸载模块”，否则游戏看不到本模块）'
-else
-    ui_print '- 系统 OpenSL ES 库和适配的版本不同，游戏杜比全景声不改，其他功能照常'
 fi
 ui_print '- 想在通知栏看当前音频信息：杜比 App → 高级 → 打开“通知显示音频信息”'
 ui_print "- 出错时自动存档到 $LOGS，可在 config.conf 里关"

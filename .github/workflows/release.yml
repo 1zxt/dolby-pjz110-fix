@@ -113,6 +113,8 @@ jobs:
             cp /tmp/base_assets/orig_dolby_ksu.zip "一加13官方c17103杜比全景+解码器_KSU_1.zip"
             cp /tmp/base_assets/liboplusmediaplayerservice.so stock/liboplusmediaplayerservice.so
             cp /tmp/base_assets/libmediaplayerservice.so stock/libmediaplayerservice.so
+            # 其他系统版本的同一个库（见 build.py 的 NUPLAYER），文件名带系统版本
+            cp /tmp/base_assets/libmediaplayerservice-*.so stock/
             # 游戏杜比（ATMOS_GAME=3）要的三个原厂文件，见 build.py 的 GAMEDAP_IN
             mkdir -p stock/gamedap
             for f in libswgamedap.so libspatializerparamstorage.so libgameextimpl.so; do

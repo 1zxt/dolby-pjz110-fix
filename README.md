@@ -315,7 +315,7 @@ curl -fL -o "一加13官方c17103杜比全景+解码器_KSU_1.zip" \
 python3 build_app.py          # 生成 app/out/（首次会生成本地签名或使用 KEYSTORE_PATH）
 python3 build.py              # 生成 dist/dolby_pjz110_fix-1.5.4.zip
 python3 patch/run_hook_ac4.py # AC-4 补丁逐条指令仿真（1555 项，100% 指令覆盖）
-bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（190 项）
+bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（197 项）
 ```
 
 ---
@@ -325,7 +325,7 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（190 �
 推送 `v*` 标签（如 `git tag v1.5.4 && git push origin v1.5.4`）或在 Actions 页面手动触发 **Release** 即可自动创建 GitHub Release 并附带 `CHANGELOG.md` 对应章节和 `SHA256SUMS.txt`：
 
 - **默认模式（不配 Secrets）**：自动验证全部开源补丁与单测，并发布 `dolby-pjz110-fix-patches-<tag>.tar.gz`；完整模块包可手动附到 Release 页面。
-- **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,555 + 190 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
+- **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,555 + 197 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
   - **推荐（私有资产仓库）**：
     - `ASSETS_TOKEN`：仅对私有资产仓（默认 `<owner>/<repo>-assets`、标签 `base-v1`）有 `Contents: Read-only` 权限的 Fine-grained PAT。该 Release 需含 `orig_dolby_ksu.zip`、`liboplusmediaplayerservice.so`、`libmediaplayerservice.so`，以及游戏杜比的 `libswgamedap.so`、`libspatializerparamstorage.so`、`libgameextimpl.so`（同名平铺上传）
     - `APK_KEYSTORE_B64`：`base64` 编码的 PKCS12 签名密钥库（可选配 `APK_KEYSTORE_PASS` / `APK_KEY_ALIAS`）
@@ -405,15 +405,17 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（190 �
    - 若 SHA-256 变化，需基于新系统原文件重新合入杜比声明，并更新 `build.py` 的 `STOCK` 校验表。
 2. **检查两个系统播放器库是否变动**：
    - 从新系统提取 `/system_ext/lib64/liboplusmediaplayerservice.so` 与 `/system/lib64/libmediaplayerservice.so` 放入 `stock/`。
-   - 若 SHA-256 变化，用 `llvm-objdump` 重新定位 `build.py` 中的 `PLAYER_FIX`（2 处 `cbz` 跳转）以及 `NUPLAYER_AT`（同步 `patch/nuplayer.ld`）和 `NUPLAYER_CALL`（`ldrb w8, [x27, #0x241]`），更新 `PLAYER_SHA` / `NUPLAYER_SHA`。
+   - `liboplusmediaplayerservice.so` 若 SHA-256 变化，用 `llvm-objdump` 重新定位 `build.py` 中的 `PLAYER_FIX`（2 处 `cbz` 跳转），更新 `PLAYER_SHA`。
+   - `libmediaplayerservice.so` 各系统版本并存：新版本存成 `stock/libmediaplayerservice-<系统版本>.so`，在 `build.py` 的 `NUPLAYER` 表里加一行（校验值、代码段位置、代码段末尾空白处、`NuPlayer::instantiateDecoder` 里 `ldrb w8, [x27, #0x241]` 的地址），并把同名文件传到 CI 私有资源包。补丁代码 `nuplayer.S` 不用重编：`build.py` 会逐版核对空白处全 0、补丁里的 `bl` 落在该版的 `property_get_int32`、调用处在 `instantiateDecoder` 里；生成 `nuplayer-<系统版本>.tsv`，`player.sh` 按手机上这个库的校验值选表。
+   - 例：17.0.1.202 → 17.0.2.300，`instantiateDecoder` 逐条指令相同，整体后移 0x11d8；代码段 `0x7b000` → `0x7c000`，调用处 `0xd62d8` → `0xd74b0`，补丁放在 `0x17e580` → `0x17f760`。
    - 注：若暂未适配这两个库，模块安装与开机时会自动跳过系统播放器补丁，不影响杜比音效与 AC-4 7.1.4 解码。
 3. **检查空间音频房间模型是否变动**：
    - 对比 `/odm/etc/spatializer/SPAT_AUDIOX_ROOMMODEL_MUSIC.bin` 的 SHA-256 与 `module/hrir.sh` 的 `STOCK_SHA`。
    - 变了时头部模型会自动保持原厂（不报错）；要继续用预置，先确认文件大小仍为 429,420 字节、`0x10008` 处头部仍为 `(250, 1, 256, 1)`，再用 `sofa2room.py` 以新原厂文件重新生成，更新 `STOCK_SHA` 与各档 `OUT_SHA<n>`（`.hrir` 数据本身不用变）。
 4. **检查游戏杜比全景声用到的两个系统库是否变动**（`module/atmosgame.sh`）：
-   - 对比 `/system/lib64/libwilhelm.so` 与 `STOCK_SHA`、`/system/lib64/libaudioflinger.so` 与 `AF_STOCK`。变了时开机日志记 `ATMOS_GAME 3 fail …和适配的版本不同`，游戏全景声不开，其他功能照常。
+   - 对比 `/system/lib64/libwilhelm.so` 与 `STOCK_SHA`、`/system/lib64/libaudioflinger.so` 与各 `AF_STOCK_<n>`。都对不上时开机日志记 `ATMOS_GAME 3 fail …和适配的版本不同`，游戏全景声不开，其他功能照常。
    - 要继续用：`libwilhelm.so` 里按字符串 `audiox` / `dirac` 和 `libgameextimpl.so` 找到初始化函数里 `strstr` 之后的 `cbnz`（当前 `0x21600`），改成直接 `b` 到 `dlopen` 那一段；档位 1/2 还要找 `checkAtmosGameSupport` 开头（`0x1e468`）与 `mov w8,#0x8000`（`0x1f0bc`）。`libaudioflinger.so` 里找 `PlaybackThread` 构造中 `property_get` 后与 `"dolby"`（`0x626c6f64` + `y`）比较、`strb` 到某偏移的那段，记下偏移，再找所有 `ldrb` 这个偏移后 `cmp #1; b.ne` 且紧跟 `setParameter(GAMEEXT…)`（`mov w3, #0x4401`）的三处。
-   - 更新 `atmosgame.sh` 的原厂 / 结果校验值和十进制偏移（代码段文件偏移等于地址），并在真机上按 [自检](#自检) 核对。
+   - 更新 `atmosgame.sh` 的原厂 / 结果校验值和十进制偏移（代码段文件偏移等于地址），并在真机上按 [自检](#自检) 核对。`libaudioflinger.so` 按版本成对登记（`AF_STOCK_<n>` / `AF_OUT_<n>`），开机时按手机上的原厂文件选；偏移变了的版本要另加一组偏移。17.0.2.300 的三处偏移与 17.0.1.202 相同（补丁点前后指令一致，整段只有日志行号不同），只加了一对校验值；`libwilhelm.so` 两版相同。
 5. **重编并重刷**：运行 `python3 build.py` 与 `bash tests/simulate.sh` 验证通过后重刷即可（`early.sh` 依赖 `customize.sh` 写入的 `WANT_FINGERPRINT`）。
 
 ### 场景二：移植到其他一加 / ColorOS 机型（复用同一套杜比库）

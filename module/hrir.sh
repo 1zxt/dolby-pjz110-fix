@@ -10,7 +10,7 @@ M=${0%/*}
 . "$M/common.sh"
 NM="$NM_DIR/bin/nm"
 D=/odm/etc/spatializer
-STOCK_SHA=8564c14bb98b2adc7ad1e30d5b894afb19c31c50e2e4a520adb650abd70beb13   # PJZ110 17.0.1.202 原厂房间模型
+STOCK_SHA=8564c14bb98b2adc7ad1e30d5b894afb19c31c50e2e4a520adb650abd70beb13   # PJZ110 原厂房间模型（17.0.1.202 与 17.0.2.300 相同）
 OUT_SHA1=109f3ebc2a8c7457b8563f0763d8654b2040eb670949e96cb16b1cf89705595e      # 拼好的 D1
 OUT_SHA2=ae472d11b56f6b2a546fdcad77b1e9a76b1e0f9d2dc80907ed7f6611c4195be5      # 拼好的 D2
 OUT_SHA3=015e61877aa3f5ce74ee0f77372ed956704af6fe82df53e14b35447cbe10c703      # 拼好的 FABIAN
