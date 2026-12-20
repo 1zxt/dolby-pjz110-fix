@@ -108,7 +108,7 @@ elif [ "$game" = 3 ] && ! grep -qE "^AF_(STOCK|OUT)_[0-9]+=$(sha /system/lib64/l
     ui_print '- 系统 AudioFlinger 库和适配的版本不同，游戏杜比全景声不改，其他功能照常'
 else
     ui_print '- 游戏（如三角洲行动）可开杜比全景声，由杜比游戏音效渲染（和原生杜比机一样），可在 config.conf 里改'
-    ui_print '  （别在 NoMount 里排除游戏、也别给游戏开“卸载模块”，否则游戏看不到本模块）'
+    ui_print '  （别在 NoMount 里排除游戏，否则游戏看不到本模块）'
 fi
 # 已装本模块时读到的是改好的副本，也算正常
 if ! grep -qE "^EXT_(STOCK|OUT)=$(sha /system_ext/lib64/libaudiopolicyextimpl.so) " "$MODPATH/hiresdirect.sh" ||

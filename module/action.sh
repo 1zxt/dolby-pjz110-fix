@@ -71,7 +71,7 @@ if [ "$2" = "$3" ]; then d="$d，已生效"; else d="$d，现在没生效；$(gr
 echo "高采样率直通：$d"
 c=$(/system/bin/sh "$M/atmoscheck.sh" status 2>/dev/null)
 echo "游戏杜比自检：${c:-还没跑（开机稳定后自动跑一次）}"
-case "$c" in 通过*) echo '  （自检以 root 身份运行；游戏若在 NoMount 里被排除、或开了“卸载模块”，游戏里仍会打不开）' ;; esac
+case "$c" in 通过*) echo '  （自检以 root 身份运行；游戏若在 NoMount 里被排除，游戏里仍会打不开）' ;; esac
 if [ "$(conf AUDIO_INFO)" = 0 ]; then echo '音频信息：设置为不提供'
 elif [ "$(getprop init.svc.mio-dolby-info)" = running ]; then echo '音频信息：后台小程序正常'
 else echo "音频信息：后台小程序没在运行；$(tail -n 1 "$R/audioinfo.log" 2>/dev/null)"; fi

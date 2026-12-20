@@ -200,7 +200,7 @@ python3 tools/spatializer/sofa2room.py stock_room.bin 你的.sofa out.bin [扩�
 2. 进游戏设置把音效 / 音质里的「杜比全景声」打开（以三角洲行动为例）。
 3. 戴耳机进对局即可；扬声器下同样生效。
 
-> ⚠️ **不要把游戏排除在模块之外**：在 NoMount 里排除了游戏（隐藏 / 排除名单），或在 SukiSU / KernelSU 的 App Profile 里给游戏开了「卸载模块」，游戏就看不到本模块改好的系统库，杜比全景声照样打不开（开机自检仍会显示通过，因为自检以 root 身份运行）。想开全景声，就得让这个游戏能看到模块；反作弊方面的风险请自行权衡。
+> ⚠️ **不要把游戏排除在模块之外**：在 NoMount 里排除了游戏（隐藏 / 排除名单），游戏就看不到本模块改好的系统库，杜比全景声照样打不开（开机自检仍会显示通过，因为自检以 root 身份运行）。想开全景声，就得让这个游戏能看到模块；反作弊方面的风险请自行权衡。
 
 
 | `ATMOS_GAME` | 做法 | 谁来渲染 5.1.2 | 转头 | 改动 |
@@ -239,7 +239,7 @@ python3 tools/spatializer/sofa2room.py stock_room.bin 你的.sofa out.bin [扩�
 
 | 结论 | 卡在哪 | 常见原因 |
 |---|---|---|
-| 通过：游戏能开全景声，5.1.2 由杜比游戏音效渲染成双声道 | — | 系统这边全通。游戏仍开不了时，先查游戏是否在 NoMount 里被排除、或开了「卸载模块」（见下），再查是否冷启动、游戏版本 |
+| 通过：游戏能开全景声，5.1.2 由杜比游戏音效渲染成双声道 | — | 系统这边全通。游戏仍开不了时，先查游戏是否在 NoMount 里被排除（见下），再查是否冷启动、游戏版本 |
 | 没通过：开机时没换上系统库 | 开机替换 | 系统更新后原厂库变了，附 `post-fs-data` 日志原因 |
 | 没通过：游戏会被拒——系统里找不到杜比游戏音效（DAP_game） | ②③ | 音效配置被别的音频模块覆盖，或游戏音效库没加载 |
 | 没通过：游戏会被拒——系统建不出 5.1.2 播放器 | ① | `libwilhelm` 检查没放行 |
@@ -249,7 +249,7 @@ python3 tools/spatializer/sofa2room.py stock_room.bin 你的.sofa out.bin [扩�
 
 想手动再跑一次：`su -c 'sh /data/adb/modules/dolby_pjz110_fix/atmoscheck.sh'`。
 
-**自检通过、游戏里仍打不开**：冷启动游戏进到大厅后运行 `su -c 'logcat -d | grep -iE "gameext|DA4MG|Atmos"'`。正常时游戏进程会依次打出 `loadExtlib: successed to dlopen lib: libgameextimpl.so`、`GameExtImpl: … Found effect "DAP_game"`、`Device can support 5.1.2 Atmos Game`；如果只有 `Do not support Atmos game content` 和 `Device does not support Atmos Game`、一条 `GameExtImpl` 都没有，说明游戏看不到模块——几乎都是在 NoMount 里排除了游戏，或给游戏开了「卸载模块」。
+**自检通过、游戏里仍打不开**：冷启动游戏进到大厅后运行 `su -c 'logcat -d | grep -iE "gameext|DA4MG|Atmos"'`。正常时游戏进程会依次打出 `loadExtlib: successed to dlopen lib: libgameextimpl.so`、`GameExtImpl: … Found effect "DAP_game"`、`Device can support 5.1.2 Atmos Game`；如果只有 `Do not support Atmos game content` 和 `Device does not support Atmos Game`、一条 `GameExtImpl` 都没有，说明游戏看不到模块——几乎都是在 NoMount 里排除了游戏。
 
 **手动排查**：
 
