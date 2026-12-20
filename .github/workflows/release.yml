@@ -173,6 +173,15 @@ jobs:
           cp "$ZIP" release_assets/
           echo "full_zip=true" >> "$GITHUB_OUTPUT"
 
+      - name: KernelSU online update (update.json + changelog.md)
+        run: |
+          # module.prop 的 updateJson 指向 releases/latest/download/update.json；
+          # 只有打出完整模块包时才生成 update.json（见 tools/update_json.py）
+          python3 tools/update_json.py "$GITHUB_REPOSITORY" "${{ steps.meta.outputs.tag }}" release_assets
+          if [ "${{ steps.fullbuild.outputs.full_zip }}" = "true" ]; then
+            test -f release_assets/update.json
+          fi
+
       - name: Package patch artifacts & checksums
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
@@ -189,26 +198,16 @@ jobs:
           (cd release_assets && sha256sum * > SHA256SUMS.txt)
           cat release_assets/SHA256SUMS.txt
 
-      - name: Extract release notes from CHANGELOG.md
+      - name: Release notes (changelog.md + checksums)
         run: |
-          VER="${{ steps.meta.outputs.version }}"
-          python3 - "$VER" <<'PY' > /tmp/release_notes.md
-          import re, sys
-          ver = sys.argv[1]
-          text = open('CHANGELOG.md', encoding='utf-8').read()
-          m = re.search(rf'^## {re.escape(ver)}\b.*?(?=^## |\Z)', text, re.M | re.S)
-          if m:
-              print(m.group(0).strip())
-          else:
-              print(f"Release {ver}")
-          PY
           {
+            cat release_assets/changelog.md
             echo ""
             echo "### SHA-256"
             echo '```'
             cat release_assets/SHA256SUMS.txt
             echo '```'
-          } >> /tmp/release_notes.md
+          } > /tmp/release_notes.md
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

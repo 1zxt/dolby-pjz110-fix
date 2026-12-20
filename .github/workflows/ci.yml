@@ -35,6 +35,23 @@ jobs:
             bash -n "$f"
           done
 
+      - name: KernelSU update.json generator (dry run)
+        run: |
+          ID=$(sed -n 's/^id=//p' module/module.prop)
+          VER=$(sed -n 's/^version=//p' module/module.prop)
+          D=$(mktemp -d)
+          touch "$D/$ID-$VER.zip"
+          python3 tools/update_json.py "$GITHUB_REPOSITORY" "v$VER" "$D"
+          python3 - "$D" <<'PY'
+          import json, sys
+          d = sys.argv[1]
+          meta = json.load(open(f'{d}/update.json', encoding='utf-8'))
+          assert sorted(meta) == ['changelog', 'version', 'versionCode', 'zipUrl'], meta
+          assert isinstance(meta['versionCode'], int) and meta['versionCode'] > 0, meta
+          assert meta['zipUrl'].endswith('.zip') and meta['changelog'].endswith('/changelog.md'), meta
+          assert open(f'{d}/changelog.md', encoding='utf-8').read().strip(), 'empty changelog.md'
+          PY
+
       - name: Install Android NDK 29 & SDK Platform
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \

@@ -8,6 +8,8 @@
 
 当前版本：`1.5.5`（`versionCode 134`）。已适配系统：`PJZ110_17.0.1.202(CN01)`、`PJZ110_17.0.2.300(CN01)`。原模块作者：科比；修复与增强：Andrea-lyz。
 
+**在线更新**：1.5.5 之后的版本在 `module.prop` 里带了 `updateJson`。手动刷一次带它的版本后，以后发新版时 KernelSU 管理器的「模块」页会提示更新，可直接下载安装，并显示这一版的更新说明（详见 [在线更新](#在线更新kernelsu-updatejson)）。
+
 > **免责声明与版权说明**：本仓库 Git 源码树包含原创的补丁代码、脚本、测试工具与文档，以及 `module/hrir/` 下的第三方头部模型数据（SADIE II：Apache 2.0；FABIAN：CC BY-NC-SA 4.0，仅限非商业使用，详见 [`module/hrir/NOTICE.txt`](module/hrir/NOTICE.txt)）；**不包含**签名私钥、OEM 系统库及 OPLUS 原厂空间音频数据（头部模型在手机上以原厂文件为底拼接）。科比原模块底包另附于 [upstream-base Release](https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/tag/upstream-base) 供本地复现构建使用，版权归原作者及杜比/OEM 厂商所有。
 
 ---
@@ -318,6 +320,7 @@ adb shell dumpsys media.audio_flinger | grep -E '^Output thread|Sample rate:'
 | `module/` | KernelSU / NoMount 模块脚本、开机保护、空间音频监控、头部模型切换（`hrir.sh`、`hrir/` 第三方 HRIR 数据与 `NOTICE.txt`）、游戏杜比全景声与开机自检（`atmosgame.sh`、`atmoscheck.sh`）、88.2 kHz 直通（`hiresdirect.sh`）、日志存档与 `config.conf` |
 | `app/` | 杜比 App 增量 Java 修复源码（`app/src`，含 `info/` 音频信息通知、AC4 IMS 实时设置与空间音频头部模型卡片、`headtrack/` 头部追踪可视化页、`fix/` 场景与应用音效修复）、编译用占位类（`app/stubs`）与原生辅助程序（`app/helper/audioinfo.c`、游戏杜比自检探针 `app/helper/atmosprobe.c`） |
 | `tools/spatializer/` | 空间音频参数工具：SOFA 头部模型转房间模型（`sofa2room.py`）、`HP_*.bin` 参数读写（`hp_bin.py`） |
+| `tools/update_json.py` | 发版时生成 KernelSU 在线更新用的 `update.json` 和 `changelog.md`（见 [在线更新](#在线更新kernelsu-updatejson)） |
 | `tests/` | 完整模拟刷机/开机测试（`simulate.sh`）、Java 单测（`run_java.py`，含头部追踪 `HeadTrackTest`）、`audioinfo` 单测（`test_audioinfo.py`）、真机解码探测工具（`probe/`、`ac4core/`）、OpenSL ES 5.1.2 探针（`slprobe/`） |
 | `build.py` / `build_app.py` | 模块与 App 增量打包脚本 |
 | `.github/workflows/` | GitHub Actions 持续集成（`ci.yml`）与自动发布（`release.yml`） |
@@ -369,7 +372,7 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（197 �
 
 ## 使用 GitHub Actions 自动发布 Release
 
-推送 `v*` 标签（如 `git tag v1.5.4 && git push origin v1.5.4`）或在 Actions 页面手动触发 **Release** 即可自动创建 GitHub Release 并附带 `CHANGELOG.md` 对应章节和 `SHA256SUMS.txt`：
+推送 `v*` 标签（如 `git tag v1.5.4 && git push origin v1.5.4`）或在 Actions 页面手动触发 **Release** 即可自动创建 GitHub Release 并附带 `CHANGELOG.md` 对应章节和 `SHA256SUMS.txt`（打出完整模块包时还会附上在线更新用的 `update.json`、`changelog.md`，见下方 [在线更新](#在线更新kernelsu-updatejson)）：
 
 - **默认模式（不配 Secrets）**：自动验证全部开源补丁与单测，并发布 `dolby-pjz110-fix-patches-<tag>.tar.gz`；完整模块包可手动附到 Release 页面。
 - **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,555 + 197 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
@@ -378,6 +381,16 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（197 �
     - `APK_KEYSTORE_B64`：`base64` 编码的 PKCS12 签名密钥库（可选配 `APK_KEYSTORE_PASS` / `APK_KEY_ALIAS`）
     - `ASSETS_REPO` / `ASSETS_TAG`（可选）：覆盖默认私有资产仓库名和 Release 标签
   - **备选（外部直链）**：也可改为提供 `ORIG_ZIP_URL`、`STOCK_PLAYER_URL`、`STOCK_NUPLAYER_URL`（及可选 `ASSETS_AUTH_HEADER` / `PATCHED_APK_URL`）；此方式目前不下载游戏杜比的三个文件，需自行在 `release.yml` 补上，否则 `build.py` 会因缺文件失败
+
+### 在线更新（KernelSU updateJson）
+
+- `module/module.prop` 里写着 `updateJson=https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/latest/download/update.json`。KernelSU（Magisk、APatch 同理）按这个地址取**最新 Release**（不含预发布和草稿）里的 `update.json`，`versionCode` 比手机上装的大就提示更新。
+- 发版时 `release.yml` 调 `tools/update_json.py` 生成两个附件，和模块包一起传到这个 Release：
+  - `changelog.md`：`CHANGELOG.md` 里 `## <版本>` 那一节，管理器里显示的更新说明就是它，Release 正文也用它（后面再附 SHA-256）。
+  - `update.json`：`version` / `versionCode` 取自 `module.prop`，`zipUrl` 和 `changelog` 指向这个标签下的 `dolby_pjz110_fix-<version>.zip` 和 `changelog.md`。**只有打出完整模块包时才生成**；没配私有资产 Secrets 的发版不带它，管理器取不到就不提示。
+- 所以每次发版：`versionCode` 必须加大，`CHANGELOG.md` 要有对应版本的一节，标签用 `v<version>`（对不上时脚本给警告）。
+- 本地预览：`python3 tools/update_json.py Andrea-lyz/dolby-pjz110-fix v<version> <目录>`（目录里有对应的模块包才会生成 `update.json`）。
+- 已装 1.5.5 及更早版本的手机没有 `updateJson`，要先手动刷一次带它的版本。管理器从 GitHub 下载，网络连不上 GitHub 时照旧手动下载刷入。
 
 ---
 
