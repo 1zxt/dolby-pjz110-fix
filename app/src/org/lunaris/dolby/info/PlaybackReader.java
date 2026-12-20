@@ -61,6 +61,7 @@ public final class PlaybackReader {
     private final Ac4Probe probe = new Ac4Probe(PROBE_TTL);
 
     private String lastKey;
+    private int owner = -1;            // 这份播放的证据归哪个进程（本次播放内只问一次）
     private List<AudioFiles.Entry> filesBefore = new ArrayList<>();
     private String readKey;
     private AudioText.Source readSource;
@@ -89,11 +90,13 @@ public final class PlaybackReader {
             reset();
             lastKey = key;
         }
+        if (owner <= 0) owner = owner(p.pid);
+        final int app = owner;
 
         // 解码器名单 + 实例签名（拿不到就当没有，不影响其它证据）
         AudioDump.CodecClients clients = new AudioDump.CodecClients();
         try {
-            clients = AudioDump.codecClients(io.text("codecs"), p.pid);
+            clients = AudioDump.codecClients(io.text("codecs"), app);
         } catch (IOException ignored) { }
         List<String> names = clients.names;
 
@@ -105,7 +108,7 @@ public final class PlaybackReader {
         List<AudioFiles.Entry> entries = null;
         boolean listingFailed = false;
         try {
-            entries = AudioFiles.parse(io.text("files " + p.pid));
+            entries = AudioFiles.parse(io.text("files " + app));
         } catch (IOException e) {
             listingFailed = true;
         }
@@ -115,12 +118,12 @@ public final class PlaybackReader {
             readSource = null;
         }
 
-        AudioText.Source mine = ex == null ? null : AudioDump.uniqueExtractor(ex, p.pid);
-        boolean hasOwnTracks = ex != null && ex.active.containsKey(p.pid);
+        AudioText.Source mine = ex == null ? null : AudioDump.uniqueExtractor(ex, app);
+        boolean hasOwnTracks = ex != null && ex.active.containsKey(app);
         boolean appFiles = false, sysFiles = false;
         if (entries != null) {
             for (AudioFiles.Entry e : entries) {
-                if (e.pid == p.pid) appFiles = true;
+                if (e.pid == app) appFiles = true;
                 if (ex != null && ex.system > 0 && e.pid == ex.system) sysFiles = true;
             }
         }
@@ -133,7 +136,7 @@ public final class PlaybackReader {
             boolean needFallback = mine == null || !appFiles;
             if (systemEvidence && needFallback) {
                 try {
-                    exclusive = AudioDump.playerExclusive(io.text("player"), p.pid);
+                    exclusive = AudioDump.playerExclusive(io.text("player"), app);
                 } catch (IOException ignored) { }
             }
         }
@@ -144,7 +147,7 @@ public final class PlaybackReader {
         AudioText.Source local = null;
         AudioFiles.Entry picked = null;
         if (entries != null) {
-            picked = AudioFiles.pick(entries, filesBefore, p.pid, !hasOwnTracks && exclusive && ex != null ? ex.system : -1);
+            picked = AudioFiles.pick(entries, filesBefore, app, !hasOwnTracks && exclusive && ex != null ? ex.system : -1);
             filesBefore = entries;
             if (picked == null) {               // 消失/说不清：缓存的读取结果对不上号了
                 readKey = null;
@@ -244,6 +247,22 @@ public final class PlaybackReader {
         return snap;
     }
 
+    /**
+     * 音轨挂在哪个进程名下就去哪个进程找文件、解码器、拆轨：有的播放器另起同 uid 的子进程出声
+     * （椒盐音乐的 Direct PCM 是 libsaltpcm.so，文件开在主进程里），后台小程序认出来就报父进程。
+     * 旧的小程序不认这条命令、或回答看不懂，就照旧用音轨自己的进程号。
+     */
+    private int owner(int pid) {
+        try {
+            String[] w = io.text("owner " + pid).trim().split("\\s+");
+            if (w.length == 2 && w[0].equals("owner")) {
+                int o = Integer.parseInt(w[1]);
+                if (o > 1) return o;
+            }
+        } catch (IOException | NumberFormatException ignored) { }
+        return pid;
+    }
+
     /** 清掉全部记忆（不做 IO）：停播、息屏、安静到期时调，免得暂停中的监听者复用旧文件/探测结论。 */
     public synchronized void invalidate() {
         reset();
@@ -251,6 +270,7 @@ public final class PlaybackReader {
 
     private void reset() {
         lastKey = null;
+        owner = -1;
         filesBefore = new ArrayList<>();
         readKey = null;
         readSource = null;

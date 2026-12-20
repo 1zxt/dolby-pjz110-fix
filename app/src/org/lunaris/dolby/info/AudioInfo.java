@@ -7,6 +7,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
@@ -18,6 +19,9 @@ import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.media.AudioPlaybackConfiguration;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.PowerManager;
@@ -25,13 +29,23 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import org.lunaris.dolby.R;
 import org.lunaris.dolby.service.DolbyEffectService;
 import org.lunaris.dolby.service.DolbyStateStore;
 import org.lunaris.dolby.ui.DolbyActivity;
 
-/** 播放时在通知栏显示当前音频信息。只在开关打开、有声音在放、屏幕亮着时才去查。 */
+/**
+ * 播放时在通知栏显示当前音频信息。只在开关打开、有声音在放、屏幕亮着时才去查。
+ *
+ * “有声音在放”看两处，都是系统推过来的，不轮询：
+ * - 系统登记的播放器（AudioPlaybackCallback）：一般的 Java 播放器、游戏都在这里；
+ * - 媒体会话（MediaSession）：有的播放器自己另起原生进程直接出声，不登记播放器
+ *   （椒盐音乐的 Direct PCM 就是），但媒体会话照常报“正在播放”。要 App 的通知使用权（按应用切换音效也用它），
+ *   没开就只看前一处，和原来一样。
+ * 真正显示什么仍以 audio_flinger 里实际在出声的音轨为准。
+ */
 public final class AudioInfo {
     private static final String TAG = "DolbyAudioInfo";
     private static final String PREF = "audio_info_notification";
@@ -42,6 +56,9 @@ public final class AudioInfo {
     private static final long TICK = 2000;          // 亮屏播放时多久看一次
     private static final long TIMEOUT = 25000;      // 本程序意外退出时，通知多久后自己消失
     private static final long QUIET = 2500;         // 停止多久后收起通知，避免切歌时闪
+    private static final long SLOW_TICK = 10000;    // 只有媒体会话说在放、却连着几次查不到声音时，放慢查看
+    private static final int SLOW_AFTER = 3;
+    private static final String LISTENER = "org.lunaris.dolby.service.DolbyNotificationListener";
 
     private static volatile AudioInfo running;
 
@@ -116,6 +133,7 @@ public final class AudioInfo {
         }
         if (a != null) a.h.post(() -> {
             if (!a.closed) {
+                a.attachSessions();
                 a.hideKeepAlive();
                 a.kick(300);
             }
@@ -135,6 +153,10 @@ public final class AudioInfo {
     private Handler h;
     private volatile boolean closed;
     private boolean playing, shown;
+    private boolean configsPlaying, sessionsPlaying;    // 两处来源各自的结论；只在 handler 线程读写
+    private int misses;                 // 只有媒体会话说在放时，连着几次没查到声音
+    private MediaSessionManager sessions;               // 挂上会话监听后才有
+    private final List<MediaController> watched = new ArrayList<>();
     private long quietSince;
     private String lastText;
     private long btAt, btDevice, shownAt, failures, quietTries;
@@ -157,8 +179,15 @@ public final class AudioInfo {
         }
     };
 
+    private final MediaSessionManager.OnActiveSessionsChangedListener activeSessions = this::watch;
+
+    private final MediaController.Callback sessionState = new MediaController.Callback() {
+        @Override public void onPlaybackStateChanged(PlaybackState state) { sessionsChanged(); }
+        @Override public void onSessionDestroyed() { sessionsChanged(); }
+    };
+
     private final BroadcastReceiver screen = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) { kick(0); }
+        @Override public void onReceive(Context c, Intent i) { attachSessions(); kick(0); }
     };
 
     private final Runnable tick = this::run;
@@ -174,7 +203,7 @@ public final class AudioInfo {
         h = new Handler(thread.getLooper());
         audio.registerAudioPlaybackCallback(playback, h);
         ctx.registerReceiver(screen, new IntentFilter(Intent.ACTION_SCREEN_ON), null, h, Context.RECEIVER_NOT_EXPORTED);
-        h.post(() -> update(audio.getActivePlaybackConfigurations()));
+        h.post(() -> { attachSessions(); update(audio.getActivePlaybackConfigurations()); });
         Log.d(TAG, "started");
     }
 
@@ -183,7 +212,7 @@ public final class AudioInfo {
         audio.unregisterAudioPlaybackCallback(playback);
         try { ctx.unregisterReceiver(screen); } catch (RuntimeException ignored) { }
         h.removeCallbacksAndMessages(null);     // nextTickAt 只归 handler 线程管，这里不碰
-        h.post(() -> { nm.cancel(ID); thread.quitSafely(); });
+        h.post(() -> { detachSessions(); nm.cancel(ID); thread.quitSafely(); });
         Log.d(TAG, "stopped");
     }
 
@@ -193,7 +222,81 @@ public final class AudioInfo {
             int u = c.getAudioAttributes().getUsage();
             if (u == AudioAttributes.USAGE_MEDIA || u == AudioAttributes.USAGE_GAME || u == AudioAttributes.USAGE_UNKNOWN) now = true;
         }
+        configsPlaying = now;
+        changed();
+    }
+
+    /**
+     * 挂上媒体会话监听（只在 handler 线程调）。没有通知使用权会抛 SecurityException，那就只靠播放器登记；
+     * 亮屏、从设置回来时再试，用户中途开了通知使用权也能接上。
+     */
+    private void attachSessions() {
+        if (closed || sessions != null) return;
+        MediaSessionManager m = ctx.getSystemService(MediaSessionManager.class);
+        if (m == null) return;
+        ComponentName cn = new ComponentName(ctx, LISTENER);
+        try {
+            m.addOnActiveSessionsChangedListener(activeSessions, cn, h);
+            sessions = m;
+            watch(m.getActiveSessions(cn));
+        } catch (SecurityException e) {
+            if (sessions != null) detachSessions();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "sessions: " + e);
+            if (sessions != null) detachSessions();
+        }
+    }
+
+    private void detachSessions() {
+        if (sessions != null) {
+            try { sessions.removeOnActiveSessionsChangedListener(activeSessions); } catch (RuntimeException ignored) { }
+            sessions = null;
+        }
+        for (MediaController c : watched) {
+            try { c.unregisterCallback(sessionState); } catch (RuntimeException ignored) { }
+        }
+        watched.clear();
+        sessionsPlaying = false;
+    }
+
+    /** 活跃会话换了：重新挂每个会话的状态回调（自己的不算）。 */
+    private void watch(List<MediaController> list) {
+        for (MediaController c : watched) {
+            try { c.unregisterCallback(sessionState); } catch (RuntimeException ignored) { }
+        }
+        watched.clear();
+        if (closed) return;
+        if (list != null) {
+            for (MediaController c : list) {
+                if (ctx.getPackageName().equals(c.getPackageName())) continue;
+                c.registerCallback(sessionState, h);
+                watched.add(c);
+            }
+        }
+        sessionsChanged();
+    }
+
+    private void sessionsChanged() {
+        boolean now = false;
+        for (MediaController c : watched) {
+            PlaybackState st;
+            try { st = c.getPlaybackState(); } catch (RuntimeException e) { continue; }
+            if (st == null) continue;
+            int s = st.getState();
+            if (s == PlaybackState.STATE_PLAYING || s == PlaybackState.STATE_BUFFERING
+                    || s == PlaybackState.STATE_FAST_FORWARDING || s == PlaybackState.STATE_REWINDING) { now = true; break; }
+        }
+        // 只在“放 / 没放”真的变了时才动（有的应用播放中不停地报进度，不能每次都把查看提前）
+        if (now == sessionsPlaying) return;
+        sessionsPlaying = now;
+        changed();
+    }
+
+    /** 任一来源变了：有一处说在放就去查；都不放了就开始安静计时。 */
+    private void changed() {
+        boolean now = configsPlaying || sessionsPlaying;
         if (now) {
+            misses = 0;
             quietSince = 0;
             playing = true;
             kick(300);
@@ -230,13 +333,17 @@ public final class AudioInfo {
         if (!playing) return;
         // 灭屏时不查、也不定时唤醒；亮屏的广播会再叫一次
         if (!power.isInteractive()) { hide(); reader.invalidate(); return; }
+        boolean found = false;
         try {
-            refresh();
+            found = refresh();
         } catch (Throwable e) {
             Log.w(TAG, "refresh: " + e);
             problem();
         }
-        kick(TICK);
+        // 只有媒体会话说在放（有的应用暂停后还报“播放中”），连着几次查不到声音就放慢，别一直每 2 秒查
+        if (found || configsPlaying) misses = 0;
+        else misses++;
+        kick(misses >= SLOW_AFTER ? SLOW_TICK : TICK);
     }
 
     private void hide() {
@@ -245,11 +352,12 @@ public final class AudioInfo {
         lastText = null;
     }
 
-    private void refresh() throws Exception {
-        if (!canNotify(ctx)) return;
+    /** @return 查到了正在出声的音轨 */
+    private boolean refresh() throws Exception {
+        if (!canNotify(ctx)) return true;
         PlaybackReader.Snapshot snap = reader.sample();
         AudioDump.Playing p = snap.playing;
-        if (p == null || snap.format == null) { hide(); return; }
+        if (p == null || snap.format == null) { hide(); return false; }
         long now = SystemClock.elapsedRealtime();
         if (!AudioNames.bluetooth(p.devices)) bt = null;
         else if (btDevice != p.devices || now - btAt > 60000) {
@@ -262,6 +370,7 @@ public final class AudioInfo {
                 dolby ? profileName(DolbyStateStore.INSTANCE.currentProfile(ctx)) : null));
         failures = 0;
         hideKeepAlive();
+        return true;
     }
 
     /** 音效场景编号对应的名字（和主页轮播用的同一组文字，跟着系统语言）；找不到返回 null。 */

@@ -204,6 +204,15 @@ try:
     ok('打开：编号对不上就不给', ask('open %d %s 1' % (os.getpid(), row[1])) == (b'gone\n', []))
     for what, x in (('普通文件', fs[2]), ('应用私有的音频', fs[3]), ('管道', fs[4])):
         ok('打开：%s不给' % what, ask('open %d %d %d' % (os.getpid(), x.fileno(), os.fstat(x.fileno()).st_ino))[1] == [])
+    kid = subprocess.Popen(['sleep', '30'])
+    try:
+        ok('归属：同 uid 的子进程报父进程', ask('owner %d' % kid.pid)[0] == ('owner %d\n' % os.getpid()).encode())
+    finally: kid.kill(); kid.wait()
+    ok('归属：父进程是别的 uid 就报它自己', ask('owner %d' % os.getpid())[0] in (('owner %d\n' % os.getpid()).encode(), ('owner %d\n' % os.getppid()).encode())
+       and (ask('owner %d' % os.getpid())[0] == ('owner %d\n' % os.getpid()).encode()) == (os.stat('/proc/%d' % os.getppid()).st_uid != os.getuid()))
+    ok('归属：进程不存在就原样报回', ask('owner 99999999')[0] == b'owner 99999999\n')
+    for t in ('owner', 'owner 1', 'owner 0', 'owner -5', 'owner 1 2', 'owner x', 'owner 5;id'):
+        ok('乱问“%s”：不回答' % t, ask(t)[0] == b'')
     for t in ('', 'x', 'flinger x', 'files', 'files -1', 'files 1 2', 'files 99999999', 'open 1 2', 'open 0 0 0', 'open -5 -5 5', 'open 1 2 3 4', 'flinger;id'):
         ok('乱问“%s”：不回答、不出错' % t, ask(t)[0] in (b'', b'gone\n'))
     ok('超长、没有换行：不回答', ask(b'A' * 5000, True)[0] == b'')

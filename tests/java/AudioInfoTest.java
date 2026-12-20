@@ -1174,6 +1174,39 @@ public class AudioInfoTest {
         r.codecs("c2.android.ac4.decoder");
         sn = r.sample();
         eq("reader：第三方 AC4 不认核心类型", r.io.ac4Asks() + "/" + sn.format.kind, "0/AC4");
+
+        // 出声的是播放器另起的子进程（真机 2026-12-20：椒盐 Direct PCM 由 libsaltpcm.so 子进程出声，FLAC 开在主进程里）
+        String child = thread("AudioOut_7D", 1, "DIRECT", "96000", "0x5", "0x00000003", "0x2", false, track(400, 10678, "00000005", "00000003", 96000, 1, "-25"));
+        r = new Rig();
+        r.io.texts.put("flinger", child);
+        r.codecs();
+        r.io.texts.put("owner 400", "owner 100\n");
+        r.io.texts.put("files 100", "100 214 77 52000000 1000\n");
+        r.io.reads.put("100/214/77/52000000", src("FLAC", 2, 96000, 4300000));
+        sn = r.sample();
+        eq("reader：子进程出声，按主进程的文件认出 FLAC", sn.format.kind, "FLAC");
+        eq("reader：子进程出声，码率挂上", sn.format.source != null ? sn.format.source.bitrate : -1L, 4300000L);
+        eq("reader：没去问子进程的文件", r.io.asks("files 400"), 0L);
+        r.tick(1000);
+        r.io.texts.put("files 100", "100 214 77 52000000 9000\n");
+        sn = r.sample();
+        eq("reader：同一次播放不再问归属", r.io.asks("owner 400"), 1L);
+        eq("reader：第二次照样是 FLAC", sn.format.kind, "FLAC");
+        // 旧的小程序不认 owner：照旧用音轨自己的进程号，不出错
+        r = new Rig();
+        r.io.texts.put("flinger", child);
+        r.codecs();
+        r.io.texts.put("files 400", "");
+        sn = r.sample();
+        eq("reader：不认 owner 时退回音轨进程", r.io.asks("files 400") + "/" + sn.format.label(), "1/PCM");
+        // 回答看不懂也一样
+        r = new Rig();
+        r.io.texts.put("flinger", child);
+        r.codecs();
+        r.io.texts.put("owner 400", "owner x\n");
+        r.io.texts.put("files 400", "");
+        sn = r.sample();
+        eq("reader：owner 回答看不懂时退回音轨进程", r.io.asks("files 400"), 1L);
     }
 
     /** 厂商 AC4 解码器在放、辅助程序的 ac4 回答是 answer；给了 file 就当应用开着这个文件 */

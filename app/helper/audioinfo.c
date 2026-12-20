@@ -10,6 +10,7 @@
 //   hrircfg                                    空间音频头部模型：设置的档、实际生效的档（hrircfg <设置> <生效>）
 //   set_hrir <0|1|2|3>                         切换头部模型（模块的 hrir.sh：NoMount 路径规则），成功才写入 config.conf
 //   files <进程>                               该应用和系统播放服务在公共存储里开着的音频文件（只给编号，不给名字）
+//   owner <进程>                               音轨归哪个进程：父进程同 uid（播放器另起的出声子进程）就报父进程（owner <进程>）
 //   open <进程> <描述符> <编号>                 把其中一个文件以只读方式交给 App 去认格式
 //   quiet                                      关掉“杜比后台服务”那条通知
 //   spatial_bridge                             拉起 SpatialBridge 长连接：读系统头部姿态；按 App 指令回正、
@@ -560,6 +561,33 @@ static void list_files(int s, int pid) {
     closedir(d);
 }
 
+// 进程的父进程号和真实 uid；读不到返回 -1
+static int proc_parent(int pid, long *uid) {
+    char path[64], line[128];
+    snprintf(path, sizeof path, "/proc/%d/status", pid);
+    FILE *f = fopen(path, "re");
+    if (!f) return -1;
+    int ppid = -1;
+    *uid = -1;
+    while (fgets(line, sizeof line, f)) {
+        if (!strncmp(line, "PPid:", 5)) ppid = atoi(line + 5);
+        else if (!strncmp(line, "Uid:", 4)) *uid = strtol(line + 4, NULL, 10);
+    }
+    fclose(f);
+    return *uid < 0 ? -1 : ppid;
+}
+
+// 音轨挂在哪个进程名下：有的播放器另起一个同 uid 的子进程出声（椒盐的 Direct PCM 是 libsaltpcm.so），
+// 文件和解码器却都在主进程里。父进程和它同一个 uid 就报父进程，否则（父进程是 zygote 等）报它自己
+static void owner(int s, int pid) {
+    long uid, puid;
+    char line[32];
+    int ppid = proc_parent(pid, &uid);
+    if (ppid > 1 && proc_parent(ppid, &puid) >= 0 && puid == uid) pid = ppid;
+    snprintf(line, sizeof line, "owner %d\n", pid);
+    send_text(s, line);
+}
+
 static void give_file(int s, int pid, int fd, unsigned long long ino) {
     struct stat st;
     char link[64];
@@ -806,7 +834,8 @@ static void serve(int s) {
         list_files(s, pid);
         list_files(s, service_pid("media"));
         list_files(s, service_pid("mediaextractor"));
-    } else if (sscanf(q, "open %d %d %llu%c", &pid, &fd, &ino, &end) == 3) give_file(s, pid, fd, ino);
+    } else if (sscanf(q, "owner %d%c", &pid, &end) == 1 && pid > 1) owner(s, pid);
+    else if (sscanf(q, "open %d %d %llu%c", &pid, &fd, &ino, &end) == 3) give_file(s, pid, fd, ino);
 }
 
 int main(int argc, char **argv) {
