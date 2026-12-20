@@ -65,6 +65,10 @@ set -- $(/system/bin/sh "$M/atmosgame.sh" status 2>/dev/null)
 case "$2" in 0) g='设置为不改' ;; 1) g='设置为打开并交给空间音频' ;; 2) g='设置为只打开（不交给空间音频）' ;; *) g='设置为官方做法（杜比游戏音效）' ;; esac
 if [ "$2" = "$3" ]; then g="$g，已生效"; else g="$g，现在没生效；$(grep ATMOS_GAME "$R/post-fs-data.log" 2>/dev/null | tail -n 1)"; fi
 echo "游戏杜比全景声：$g"
+set -- $(/system/bin/sh "$M/hiresdirect.sh" status 2>/dev/null)
+if [ "$2" = 0 ]; then d='设置为不改（96kHz 起才直通）'; else d='设置为 88.2kHz 起直通'; fi
+if [ "$2" = "$3" ]; then d="$d，已生效"; else d="$d，现在没生效；$(grep DIRECT_88K "$R/post-fs-data.log" 2>/dev/null | tail -n 1)"; fi
+echo "高采样率直通：$d"
 c=$(/system/bin/sh "$M/atmoscheck.sh" status 2>/dev/null)
 echo "游戏杜比自检：${c:-还没跑（开机稳定后自动跑一次）}"
 case "$c" in 通过*) echo '  （自检以 root 身份运行；游戏若在 NoMount 里被排除、或开了“卸载模块”，游戏里仍会打不开）' ;; esac

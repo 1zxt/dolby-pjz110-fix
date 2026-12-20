@@ -30,3 +30,5 @@ rm -f "$M/skip_mount"
 echo "LOAD label_failures=$bad"
 # 游戏杜比全景声：系统 OpenSL ES 库要在 zygote 启动前换好（见 atmosgame.sh）
 /system/bin/sh "$M/atmosgame.sh" | tail -n 1
+# 88.2 kHz 直通：系统音频策略库要在 audioserver 启动前换好（见 hiresdirect.sh）
+/system/bin/sh "$M/hiresdirect.sh" | tail -n 1
