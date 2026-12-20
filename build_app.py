@@ -49,8 +49,8 @@ KOTLIN = os.environ.get('KOTLIN_STDLIB') or next(iter(sorted(glob.glob(
     r'F:\caches\gradle\caches\modules-2\files-2.1\org.jetbrains.kotlin\kotlin-stdlib\2.3.*\*\kotlin-stdlib-2.3.*.jar'))), '')
 SRC_SHA = '3db88da3fb7c031f1897ca5bd636d9113e9f9194cb59a2e02663d596053994cd'
 SRC_IN_ZIP = 'system/system_ext/priv-app/LunarisDolby/LunarisDolby.apk'
-OLD_NAME, NEW_NAME = 'AlphaDroid-port-3.1.3-20260818', 'AlphaDroid-port-3.1.3-20261212'
-OLD_CODE, NEW_CODE = 5, 28
+OLD_NAME, NEW_NAME = 'AlphaDroid-port-3.1.3-20260818', 'AlphaDroid-port-3.1.3-20261220'
+OLD_CODE, NEW_CODE = 5, 29
 SVC = 'Lorg/lunaris/dolby/service/DolbyEffectService'
 INFO = 'Lorg/lunaris/dolby/info/AudioInfo'
 HTNAV = 'Lorg/lunaris/dolby/headtrack/HeadTrackNav'

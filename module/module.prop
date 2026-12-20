@@ -1,7 +1,7 @@
 id=dolby_pjz110_fix
 name=杜比全景+解码器（PJZ110 / NoMount 版）
-version=1.5.5
-versionCode=134
+version=1.5.6
+versionCode=135
 author=科比（原模块）；Andrea-lyz（fix）
 description=杜比音效和解码。只用于一加 13（PJZ110）、Android 17，需要 NoMount 2.3.1 或更新。
 updateJson=https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/latest/download/update.json
