@@ -24,10 +24,11 @@
 | 双声道 E-AC3 | 没对比 | 只有解码器一层虚拟环绕，不与空间音频叠加 |
 | 游戏全景声（三角洲行动） | 杜比游戏音效（GameDAP）渲染成双声道 | 同一条官方链路（`ATMOS_GAME=3`） |
 | 耳机空间音频头部模型 | 固定 | 可换 SADIE II KU100 / KEMAR、FABIAN |
+| 播放器申请直通（椒盐 Direct PCM 等） | 没对比 | 88.2 kHz 起直通（系统原本 96 kHz 起），88.2k / 96k 交替切歌也一直直通（`DIRECT_88K=1`） |
 
 - **结论**：除下面列出的没测项外，体验与官方持平；**AC4 全景声出 7.1.4 超过官方**，已到当前音频栈的上限（空间音频最多接 7.1.4，到不了 9.1.6）。
 - AC4 的 7.1.4 由模块自带的渲染器生成：杜比解码核心不能改，只能在外层取出对象和位置元数据自己渲染，这是唯一可行的做法；E-AC3 JOC 用的是杜比解码器自己的渲染。
-- 44.1 / 88.2 kHz 被转成 48 kHz 是系统的兼容策略（低于 96 kHz 的直通改走混音），不算本模块的缺口。
+- 系统原本把低于 96 kHz 的直通改走混音、转成 48 kHz；模块已把门槛放到 88.2 kHz（见 [88.2 kHz 直通](#882-khz-直通)），44.1 / 48 kHz 仍照系统原样走混音。
 - Tidal 实测（1.5.3，蓝牙耳机）：全景声曲目由 `c2.dolby.eac3.decoder`（E-AC3 JOC）解码，送出 12 声道 `0002D63F`（7.1.4）进空间音频线程，头部追踪 `RELATIVE_WORLD`，`Underruns = 0`；普通曲目是 FLAC 双声道，走系统 FLAC 解码器。在线流读不到文件头，通知里的码率显示“读不到”。
 - 没测过：有线（USB-C）耳机；QQ音乐里 AC4 播放中换声道；流媒体视频应用（Netflix、Disney+ 等）是否下发全景声音轨。
 - 作为 KernelSU 模块自行适配，实测覆盖的机型和耳机有限，但各项都能按自己的耳机和喜好调（头部模型、IMS 调音、游戏档位等，见 `module/config.conf` 和杜比 App「高级」页）。
@@ -72,6 +73,10 @@
    - 三角洲行动等用 Wwise 杜比插件的游戏，要系统能建 5.1.2 播放器才开「杜比全景声」；PJZ110 上被 OPLUS 在 `libwilhelm.so` 里加的检查拦下（音效类型是 `audiox` 就拒绝）。
    - 默认走**官方做法**（`ATMOS_GAME=3`），和一加 11 等原生杜比机一致：游戏的 5.1.2 由杜比游戏音效 `DAP_game` 在 AudioFlinger 混音时渲染成双声道。模块补齐了游戏音效、它的 AIDL 外壳（补成 8 进 2 出）、一加 11 的 `libgameextimpl.so`，并改掉 AudioFlinger 里“音效类型是 dolby 才用游戏音效”的判断。真机对局实测：方位清楚、0 次欠载。
    - 也可选交给手机自带空间音频渲染（`1`，可转头）或只打开不渲染（`2`）。全部开机时以原厂文件为底改字节、校验后用 NoMount 规则替换，不改系统文件，不碰游戏进程。
+9. **88.2 kHz 直通，切换采样率时直通不断**（详见下方 [88.2 kHz 直通](#882-khz-直通)）（`module/hiresdirect.sh`）
+   - 播放器申请直通（DIRECT，如椒盐音乐的 Direct PCM）时，系统原本只给 96 kHz 起的歌直通：OPLUS 在音频策略扩展和 `openDirectOutput` 里各有一道按 96 kHz 分界的判断，88.2k 被改走混音、转成 48k。两道门槛都改成 88064（各 4 个字节）。
+   - 同一个播放器前后两首采样率不同（88.2k ↔ 96k）时，直通口还被上一首占着；安卓本来会让旧的那一路让位，但 OPLUS 把 `direct_pcm_out` 排除了，新歌只能整首走混音。现在放开让位，并限定只让给**同一个音频会话**，别的应用照原样退回混音。
+   - 开机在 post-fs-data 以原厂文件为底改字节、校验后用 NoMount 规则替换，不改系统文件；`config.conf` 的 `DIRECT_88K`（`1` 默认 / `0` 原厂），重启生效。
 
 完整技术演进与真机测试记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -263,12 +268,54 @@ adb shell dumpsys media.audio_flinger | grep -E 'Output thread|000C003F'
 
 ---
 
+## 88.2 kHz 直通
+
+### 使用
+
+- 默认开（`DIRECT_88K=1`），刷入重启即可；在播放器里打开直通输出（如椒盐音乐的 Direct PCM）。
+- 88.2 kHz 及以上的歌直通，44.1 / 48 kHz 照系统原样走混音。不申请直通 / offload 的播放器不受影响。
+- 直通的声音**不经过杜比音效和手机自带音效**，这和原来 96k 直通一样。
+- 不想要就把 `config.conf` 的 `DIRECT_88K` 改成 `0`，重启恢复原厂（96 kHz 起才直通）。模块「操作」页的「高采样率直通」一行显示设置和是否生效。
+
+### 原理
+
+系统里有两道按 96 kHz 分界的判断，88.2k 两道都过不去，要一起改：
+
+| 库 | 函数 | 位置 | 原来 | 改成 | 作用 |
+|---|---|---|---|---|---|
+| `/system_ext/lib64/libaudiopolicyextimpl.so` | `handlePcmDirectOutputEffects` | `0x4c9a4` | `cmp w8,#0x176` | `#0x157` | 低于门槛的直通 / offload 请求被改成 deep buffer（走混音，好让手机自带音乐音效作用上）；门槛 96k → 88064 |
+| `/system/lib64/libaudiopolicymanagerdefault.so` | `openDirectOutput` | `0x4f310` | `cmp w8,#0x177` | `#0x158` | 有“不能 offload 的音效”（手机自带的 OplusAudioX）开着就不给直通，OPLUS 只豁免 96k 起；从 44.1k 切到 88.2k 时上一首还在混音上，它就开着 |
+| 同上 | `openDirectOutput` | `0x4f2b0` | `b.ne` | `b` | 直通口满了时，OPLUS 对 `direct_pcm_out` 直接拒绝；改成和 AOSP 一样走让位（`direct_track_reprioritization`，本机已开） |
+| 同上 | `openDirectOutput` | `0x4f538` | 只打 ALOGV 日志 | 比较会话号 | 旧输出口的会话号（`+0x1ec`）和新请求相同才 `closeOutput`，否则跳过、照原样退回混音 |
+
+两处门槛 `采样率 >> 8` 比较，改完都是 88064：88.2k 和 96k 一样，44.1k / 48k 不变。
+
+**为什么只让给同一个会话**：直通口 `direct_pcm_out` 只有 1 路，DSP 也只有一路 PCM offload 的处理图。椒盐每首歌用同一个会话号，按“下一首”时先停掉旧音轨，约 0.2 秒后才建新的，但旧的直通口还没关，新歌就开不出直通。让同会话的旧口让位，新歌从第一个采样起就直通。别的应用（会话号不同）来抢时，还是退回混音，不会互相把对方关掉。
+
+**试过但放弃**：把 `audio_module_config_primary.xml` 里 `direct_pcm_out` 的 `maxOpenCount` 改成 2。系统层能开两路，但 DSP 建不出第二路（ACDB 找不到 graph key vector，AGM `-19`），HAL 一边重试一边丢掉写入，新歌开头约 0.3 秒没声音。
+
+**生效方式**：`module/hiresdirect.sh` 在 post-fs-data（audioserver 启动前）核对两个库的原厂 SHA-256，以手机上的原厂文件为底改字节，校验结果后用 NoMount 路径规则替换。两个库要么都换，要么都不换；对不上就不改，其他功能照常。规则只在内存里，改成 `0` 或停用模块重启即恢复。
+
+**已知**：一首歌自然放完、下一首采样率不同时，如果上一首缓冲里还有一点没放完，让位会截掉它最后不到 0.3 秒（没实测）。
+
+### 自检
+
+```bash
+# 状态：hiresdirect <设置> <现在>，两个数字相同即生效；开机日志应有 DIRECT_88K 1 ok
+adb shell su -c 'sh /data/adb/modules/dolby_pjz110_fix/hiresdirect.sh status'
+adb shell su -c 'grep DIRECT_88K /data/adb/modules/dolby_pjz110_fix/.runtime/post-fs-data.log'
+# 播放 88.2k 的歌时，出声的线程应是 type 1 (DIRECT)，采样率 88200
+adb shell dumpsys media.audio_flinger | grep -E '^Output thread|Sample rate:'
+```
+
+---
+
 ## 目录结构
 
 | 目录 / 文件 | 说明 |
 |---|---|
 | `patch/` | ARM64 独立 C/汇编补丁（`hook.c`、`hook_dms.c`、`hook_ac4.c`、`hook_gdp.c`、`nuplayer.S`）、链接脚本、ELF 补丁器（`patch_libs.py`）、AArch64 指令级解释器（`a64sim.py`）及单测（`run_hook_*.py`、`test_hook*.c`） |
-| `module/` | KernelSU / NoMount 模块脚本、开机保护、空间音频监控、头部模型切换（`hrir.sh`、`hrir/` 第三方 HRIR 数据与 `NOTICE.txt`）、游戏杜比全景声与开机自检（`atmosgame.sh`、`atmoscheck.sh`）、日志存档与 `config.conf` |
+| `module/` | KernelSU / NoMount 模块脚本、开机保护、空间音频监控、头部模型切换（`hrir.sh`、`hrir/` 第三方 HRIR 数据与 `NOTICE.txt`）、游戏杜比全景声与开机自检（`atmosgame.sh`、`atmoscheck.sh`）、88.2 kHz 直通（`hiresdirect.sh`）、日志存档与 `config.conf` |
 | `app/` | 杜比 App 增量 Java 修复源码（`app/src`，含 `info/` 音频信息通知、AC4 IMS 实时设置与空间音频头部模型卡片、`headtrack/` 头部追踪可视化页、`fix/` 场景与应用音效修复）、编译用占位类（`app/stubs`）与原生辅助程序（`app/helper/audioinfo.c`、游戏杜比自检探针 `app/helper/atmosprobe.c`） |
 | `tools/spatializer/` | 空间音频参数工具：SOFA 头部模型转房间模型（`sofa2room.py`）、`HP_*.bin` 参数读写（`hp_bin.py`） |
 | `tests/` | 完整模拟刷机/开机测试（`simulate.sh`）、Java 单测（`run_java.py`，含头部追踪 `HeadTrackTest`）、`audioinfo` 单测（`test_audioinfo.py`）、真机解码探测工具（`probe/`、`ac4core/`）、OpenSL ES 5.1.2 探针（`slprobe/`） |
@@ -416,7 +463,10 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（197 �
    - 对比 `/system/lib64/libwilhelm.so` 与 `STOCK_SHA`、`/system/lib64/libaudioflinger.so` 与各 `AF_STOCK_<n>`。都对不上时开机日志记 `ATMOS_GAME 3 fail …和适配的版本不同`，游戏全景声不开，其他功能照常。
    - 要继续用：`libwilhelm.so` 里按字符串 `audiox` / `dirac` 和 `libgameextimpl.so` 找到初始化函数里 `strstr` 之后的 `cbnz`（当前 `0x21600`），改成直接 `b` 到 `dlopen` 那一段；档位 1/2 还要找 `checkAtmosGameSupport` 开头（`0x1e468`）与 `mov w8,#0x8000`（`0x1f0bc`）。`libaudioflinger.so` 里找 `PlaybackThread` 构造中 `property_get` 后与 `"dolby"`（`0x626c6f64` + `y`）比较、`strb` 到某偏移的那段，记下偏移，再找所有 `ldrb` 这个偏移后 `cmp #1; b.ne` 且紧跟 `setParameter(GAMEEXT…)`（`mov w3, #0x4401`）的三处。
    - 更新 `atmosgame.sh` 的原厂 / 结果校验值和十进制偏移（代码段文件偏移等于地址），并在真机上按 [自检](#自检) 核对。`libaudioflinger.so` 按版本成对登记（`AF_STOCK_<n>` / `AF_OUT_<n>`），开机时按手机上的原厂文件选；偏移变了的版本要另加一组偏移。17.0.2.300 的三处偏移与 17.0.1.202 相同（补丁点前后指令一致，整段只有日志行号不同），只加了一对校验值；`libwilhelm.so` 两版相同。
-5. **重编并重刷**：运行 `python3 build.py` 与 `bash tests/simulate.sh` 验证通过后重刷即可（`early.sh` 依赖 `customize.sh` 写入的 `WANT_FINGERPRINT`）。
+5. **检查 88.2 kHz 直通用到的两个音频策略库是否变动**（`module/hiresdirect.sh`）：
+   - 对比 `/system_ext/lib64/libaudiopolicyextimpl.so` 与 `EXT_STOCK`、`/system/lib64/libaudiopolicymanagerdefault.so` 与 `APM_STOCK`。对不上时开机日志记 `DIRECT_88K 1 fail …和适配的版本不同`，照原厂 96 kHz 起直通，其他功能照常。
+   - 要继续用：扩展库里在 `handlePcmDirectOutputEffects` 找 `lsr w8, w8, #8; cmp w8, #0x176; b.hi`；本体里在 `openDirectOutput` 找 `lsr w8, w8, #8; cmp w8, #0x177; b.hs`，以及打印 `can't open new direct pcm output for session` 之前的 `cmp w24, #0x1; b.ne`（目标是 AOSP 让位循环），和让位循环里打印 `closeOutput %d to prioritize` 的 ALOGV 那段（换成会话号比较，会话号偏移看函数里复用直通口时和 `[sp,#0x44]` 比较的那个字段）。更新 `hiresdirect.sh` 的校验值和十进制偏移，再在真机上按 [88.2 kHz 直通 · 自检](#自检-1) 核对。
+6. **重编并重刷**：运行 `python3 build.py` 与 `bash tests/simulate.sh` 验证通过后重刷即可（`early.sh` 依赖 `customize.sh` 写入的 `WANT_FINGERPRINT`）。
 
 ### 场景二：移植到其他一加 / ColorOS 机型（复用同一套杜比库）
 
