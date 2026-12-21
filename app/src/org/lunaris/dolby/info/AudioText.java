@@ -17,7 +17,7 @@ public final class AudioText {
         public boolean header;       // 这份信息是从文件头里读出来的（拆轨记录的没头， DRM 流的什么也读不到）
     }
 
-    // 系统展开的通知最多 10 行，所以每一行都要尽量短
+    // 系统展开的通知最多 10 行，所以每一行都要尽量短；实在放不下时被截掉的是最后的“应用”
     public String title, summary;
     public List<String> lines = new ArrayList<>();
 
@@ -97,26 +97,33 @@ public final class AudioText {
         // 无损文件：文件 → 播放 → 输出；有损格式的文件没有位深，只写播放和输出
         String fb = bitsKnown ? src.bits + "bit" : null;
         String tb = AudioNames.bits(p.format), ob = AudioNames.bits(p.halFormat);
+        String note = depthNote(bitsKnown ? src.bits : 0, p.format, p.halFormat);
         List<String> bl = new ArrayList<>();
         if (fb != null) bl.add(fb);
         if (tb != null && !tb.equals(fb) && !tb.equals(ob)) bl.add(fb == null ? "播放 " + tb : tb);
-        if (ob != null) bl.add("输出 " + ob);
+        if (ob != null) bl.add(bl.size() == 2 && !note.isEmpty() ? ob : "输出 " + ob);     // 三段又有说明时省掉“输出”，免得折行
         else if (tb != null && tb.equals(fb)) bl.add("播放 " + tb);
-        b.append(bl.isEmpty() ? "未知" : join(bl, " → "));
+        b.append(bl.isEmpty() ? "未知" : join(bl, " → ")).append(note);
         t.lines.add(b.toString());
 
         StringBuilder r = new StringBuilder("采样率：");
+        // 文件和播放的采样率不同不一定是重采样（HE-AAC 本来就会翻倍），只标系统转的那一步
         boolean three = src != null && src.rate > 0 && src.rate != p.rate;
         if (three) r.append(AudioNames.rate(src.rate)).append(" → ");
         r.append(p.rate > 0 ? AudioNames.rate(p.rate) : "未知");
-        if (p.threadRate > 0 && p.threadRate != p.rate) r.append(three ? " → " : " → 输出 ").append(AudioNames.rate(p.threadRate)).append(three ? "" : "（被转换）");
+        int last = p.threadRate > 0 ? p.threadRate : p.rate;
+        if (last != p.rate) r.append(" → ").append(AudioNames.rate(last)).append(three ? "" : "（重采样）");
+        if (p.hardRate > 0 && last > 0 && p.hardRate != last) r.append(" → 扬声器硬件 ").append(AudioNames.rate(p.hardRate));
         t.lines.add(r.toString());
+
+        if (p.volumes) t.lines.add("音量：播放器" + (p.left == p.right ? db(p.left) : "左" + db(p.left) + "、右" + db(p.right)) + " · 系统" + (p.systemMuted ? "静音" : db(p.system)));
 
         String sp = null;
         if (spatial) sp = "处理中";
         else if (p.threadType == 7 || "1".equals(spat)) sp = "未处理";
         String path;
         switch (p.threadType) {
+            case 0: path = "混音"; break;
             case 1: path = "直通"; break;
             case 4: path = "硬件解码"; break;
             case 5: path = "低延迟"; break;
@@ -124,9 +131,13 @@ public final class AudioText {
             default: path = null;
         }
         List<String> fx = new ArrayList<>();
-        fx.add(!dolbyOn ? "杜比关" : p.dap ? (profile != null ? "杜比开（" + profile + "）" : "杜比开") : "杜比未作用");
-        if (sp != null && path == null) fx.add("空间音频" + sp);   // 直通、硬件解码等不经过空间音频
         if (path != null) fx.add(path);
+        if ((p.threadType == 1 || p.threadType == 8) && !p.dap && !p.oplus) fx.add("不经过杜比和系统音效");
+        else {
+            fx.add(!dolbyOn ? "杜比关" : p.dap ? (profile != null ? "杜比（" + profile + "）" : "杜比开") : "杜比未作用");
+            if (sp != null && (path == null || p.threadType == 0)) fx.add("空间音频" + sp);   // 直通、硬件解码等不经过空间音频
+            if (p.oplus) fx.add("OPLUS 音效");
+        }
         t.lines.add("处理：" + join(fx, " · "));
         if (app != null) t.lines.add("应用：" + app);
 
@@ -138,6 +149,40 @@ public final class AudioText {
         if (spatial) s.add("空间音频");
         t.summary = join(s, " · ");
         return t;
+    }
+
+    /** 这个 PCM 格式能装下多少位；浮点能准确装下 24 位。不是 PCM 返回 0。 */
+    private static int depth(int format) {
+        switch (format) {
+            case 1: return 16;
+            case 2: return 8;
+            case 3: return 32;
+            case 4: case 5: case 6: return 24;
+            default: return 0;
+        }
+    }
+
+    /**
+     * 位深变化是丢了东西还是只补零。24 位以上之间的变化不说（硬件就是 24 位）。
+     * 在线播放不知道原始位深，只说补零，不说无损：前面解码时可能已经截过。
+     *
+     * @param file 文件的位深，不知道是 0
+     */
+    private static String depthNote(int file, int format, int hal) {
+        int play = depth(format), out = depth(hal);
+        if (play == 0) return "";
+        int kept = out > 0 ? Math.min(play, out) : play;
+        int had = file > 0 ? file : play;
+        if (kept < had && kept < 24) return "（丢 " + (had - kept) + " 位）";
+        if (format != 5 && play < 24 && out > play) return file >= 8 ? "（补零无损）" : "（补零）";     // DSD 是 1 位，转成 PCM 不算无损
+        return "";
+    }
+
+    private static String db(double v) {
+        if (Double.isInfinite(v)) return "静音";
+        String s = String.format(java.util.Locale.ROOT, "%.1f", Math.abs(v));
+        if (s.endsWith(".0")) s = s.substring(0, s.length() - 2);
+        return " " + (v < 0 && !s.equals("0") ? "−" : "") + s + " dB";
     }
 
     private static String join(List<String> l, String sep) {

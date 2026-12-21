@@ -199,8 +199,8 @@ public class AudioInfoTest {
         eq("AC4 标题", t.title, "AC4 · 2 声道 · 48kHz");
         eq("AC4 解码器", t.lines.get(1), "解码器：AC4（杜比解码器）");
         eq("AC4 码率", t.lines.get(3), "码率：256 kbps");
-        eq("AC4 位深", t.lines.get(4), "位深：播放 16bit → 输出 24bit");
-        eq("杜比开", t.lines.get(6), "处理：杜比开");
+        eq("AC4 位深", t.lines.get(4), "位深：播放 16bit → 输出 24bit（补零）");
+        eq("杜比开", t.lines.get(6), "处理：混音 · 杜比开");
         // 2b. AC4 解成 12 声道走空间音频：文件头写的 2 不显示
         AudioDump.Playing p12 = one(thread("AudioOut_B5", 7, "SPATIALIZER", "192000", "0x6", "0x00000003", "0x80", false, track(20632, 10390, "00000001", "0002D63F", 48000, 1, "-1.5")));
         eq("AC4 12 声道：声道行", AudioText.of(p12, "c2.dolby.ac4.decoder", s, "蓝牙耳机", null, "2", true, "播放器").lines.get(2), "声道：12（7.1.4） → 空间音频 → 2");
@@ -360,8 +360,8 @@ public class AudioInfoTest {
         AudioText.Source e = src("FLAC", 6, 48000, 0);
         AudioDump.Playing p2 = one(thread("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x00000003", "0x2", true, track(20632, 10390, "00000001", "00000003", 48000, 1, "-26")));
         eq("别的格式文件声道仍显示", AudioText.of(p2, null, e, "手机扬声器", null, "0", true, "播放器").lines.get(2), "声道：6 → 2（立体声）");
-        eq("杜比开带场景", AudioText.of(p, "c2.dolby.ac4.decoder", s, "手机扬声器", null, "0", true, "播放器", "音乐").lines.get(6), "处理：杜比开（音乐）");
-        eq("杜比关不带场景", AudioText.of(p, "c2.dolby.ac4.decoder", s, "手机扬声器", null, "0", false, "播放器", "音乐").lines.get(6), "处理：杜比关");
+        eq("杜比开带场景", AudioText.of(p, "c2.dolby.ac4.decoder", s, "手机扬声器", null, "0", true, "播放器", "音乐").lines.get(6), "处理：混音 · 杜比（音乐）");
+        eq("杜比关不带场景", AudioText.of(p, "c2.dolby.ac4.decoder", s, "手机扬声器", null, "0", false, "播放器", "音乐").lines.get(6), "处理：混音 · 杜比关");
         // 3. 播放器自己解 FLAC，没有系统解码器：格式照显示，但不断言是谁解的
         s = src("FLAC", 2, 96000, 2900000);
         s.bits = 24; s.average = true;
@@ -371,8 +371,8 @@ public class AudioInfoTest {
         eq("FLAC 解码器不断言", t.lines.get(1), "解码器：FLAC（解码器未知）");
         eq("FLAC 码率", t.lines.get(3), "码率：约 2900 kbps");
         eq("FLAC 位深", t.lines.get(4), "位深：24bit → 32位浮点 → 输出 24bit");
-        eq("被转换", t.lines.get(5), "采样率：96kHz → 输出 48kHz（被转换）");
-        eq("杜比关", t.lines.get(6), "处理：杜比关");
+        eq("被转换", t.lines.get(5), "采样率：96kHz → 48kHz（重采样）");
+        eq("杜比关", t.lines.get(6), "处理：混音 · 杜比关");
         // 4. 文件格式和在用的解码器对不上，就不采用
         t = AudioText.of(p, "c2.android.aac.decoder", s, "手机扬声器", null, "0", true, null);
         eq("对不上不采用", t.lines.get(3), "码率：读不到（多为在线播放）");
@@ -380,7 +380,7 @@ public class AudioInfoTest {
         p = one(thread("AudioOut_2D", 0, "MIXER", "48000", "0x1", "0x00000003", "0x2", false, track(5, 6, "00000001", "0000003F", 48000, 1, "0")));
         t = AudioText.of(p, "c2.dolby.eac3.decoder.eac3", null, "手机扬声器", null, "0", true, null);
         eq("5.1 混成 2", t.lines.get(2), "声道：6（5.1） → 混成 2");
-        eq("没作用", t.lines.get(6), "处理：杜比未作用");
+        eq("没作用", t.lines.get(6), "处理：混音 · 杜比未作用");
         p = one(thread("AudioOut_3D", 1, "DIRECT", "48000", "0x9000000", "0x00000003", "0x400", false, track(5, 6, "09000000", "0000003F", 48000, 1, "0")));
         t = AudioText.of(p, null, null, "HDMI", null, "0", true, null);
         eq("直通 AC3", t.lines.get(1), "解码器：AC3（直通，不在手机上解码）");
@@ -633,24 +633,28 @@ public class AudioInfoTest {
         eq("hrircfg 正常：FABIAN（3）", java.util.Arrays.toString(AudioDump.parseHrirCfg("hrircfg 3 3")), "[3, 3]");
         eq("hrircfg 越界/非法/后台不知道：返回 null", AudioDump.parseHrirCfg("hrircfg 4 0") == null && AudioDump.parseHrirCfg("hrircfg ? ?") == null && AudioDump.parseHrirCfg("ac4cfg 0 2 1") == null && AudioDump.parseHrirCfg(null) == null, true);
         eq("ac4cfg 越界/非法：返回 null", AudioDump.parseAc4Cfg("ac4cfg 2 2 1") == null && AudioDump.parseAc4Cfg("ac4cfg 0 4 1") == null && AudioDump.parseAc4Cfg("") == null, true);
-        // 11b. 展开的通知最多 10 行（真机截图量出每行约 18 个汉字宽）：各种长的情况都不能超
+        chainTests();
+        // 11b. 展开的通知最多 10 行（真机截图量出每行约 18 个汉字宽）：各种长的情况，最后的“应用”以外都要放得下
         String[] devs = {"OPPO Enco X3", "手机扬声器", "Sony WH-1000XM5 Headphones"};
         String[] bts = {"LHDC V5 24bit/192kHz", "AptX Adaptive 24bit/96kHz", null};
         int worst = 0;
         Map<String, Integer> longs = new TreeMap<>();
         for (int tt : new int[]{0, 1, 4, 5, 7, 8}) for (String mask : new String[]{"00000003", "0000003F", "0002D63F"}) for (String fmt : new String[]{"00000001", "00000005", "09000000"})
-            for (String dv : devs) for (String bb : bts) for (String sp : new String[]{"0", "1", "2"}) for (String cd : new String[]{null, "c2.dolby.eac3.decoder.eac3", "c2.android.flac.decoder"}) for (int k = 0; k < 4; k++) {
+            for (boolean ox : new boolean[]{false, true}) for (String dv : devs) for (String bb : bts) for (String sp : new String[]{"0", "1", "2"}) for (String cd : new String[]{null, "c2.dolby.eac3.decoder.eac3", "c2.android.flac.decoder"}) for (int k = 0; k < 4; k++) {
                 AudioText.Source q = null;
                 if (k > 0) { q = src(k == 1 ? "FLAC" : k == 2 ? "E-AC3 JOC" : "DSD", 6, k == 3 ? 2822400 : 44100, 9216000); q.bits = 24; q.average = true; }
-                p = one(thread("AudioOut_D", tt, "X", "192000", "0x6", "0x3", "0x80", false, track(5, 6, fmt, mask, 48000, 1, "-1.5")));
-                t = AudioText.of(p, cd, q, dv, bb, sp, true, "Salt Player");
+                boolean spk = dv.equals("手机扬声器");
+                if (spk && bb != null) continue;
+                p = one(real("AudioOut_D", tt, "X", spk ? "96000" : "192000", "0x6", spk ? "0x2" : "0x80", ox && tt != 1 && tt != 8 ? new String[]{"DAP y", "OplusAudioX y"} : new String[0], realTrack(fmt, mask, spk ? 88200 : 48000, "-16", "-6.2", "-6.2", "-9.5", "false")));
+                p.hardRate = AudioNames.hardwareRate("PJZ110", p.devices);
+                t = AudioText.of(p, cd, q, dv, bb, sp, true, "Salt Player", "音乐");
                 int n = 0;
-                for (String l : t.lines) { int m = (int) Math.ceil(width(l) / 18.0); n += m; if (m > 1) longs.merge(l.replaceAll("（.*", "").replaceAll("[0-9]+", "#"), 1, Integer::sum); }
+                for (String l : t.lines.subList(0, t.lines.size() - 1)) { int m = (int) Math.ceil(width(l) / 18.0); n += m; if (m > 1) longs.merge(l.replaceAll("（.*", "").replaceAll("[0-9]+", "#"), 1, Integer::sum); }
                 if (n > worst) worst = n;
                 if (n > 10) { eq("超过 10 行：" + t.lines, n, 10); }
             }
-        eq("最长的情况不超过 10 行", worst <= 10, true);
-        eq("截图里那行刚好一行", width("处理：杜比音效没作用到这路声音，空间") <= 18.0 && width("采样率：48kHz → 输出 192kHz（被转换）") <= 18.0, true);
+        eq("最长的情况不超过 10 行（不算“应用”）", worst <= 10, true);
+        eq("截图里那行刚好一行", width("处理：杜比音效没作用到这路声音，空间") <= 18.0 && width("采样率：88.2kHz → 192kHz（重采样）") <= 18.0, true);
         eq("截图里那行要两行", width("设备：OPPO Enco X3（LHDC V5 24bit/192kHz）") > 18.0, true);
         System.out.println("最多 " + worst + " 行，会折成两行的：" + longs.keySet());
 
@@ -668,6 +672,103 @@ public class AudioInfoTest {
         }
         System.out.println("通过 " + ok + "，失败 " + bad);
         System.exit(bad);
+    }
+
+    /** 照真机 2026-12-21 的状态文字拼：音轨表在前，音效链在后，每个音效带状态行。effects 写“名字 启用列”。 */
+    static String real(String name, int type, String kind, String rate, String hal, String dev, String[] effects, String... tracks) {
+        StringBuilder b = new StringBuilder("Output thread 0xb40000765ba5e940, name " + name + ", tid 4699, type " + type + " (" + kind + "):\n");
+        b.append("  I/O handle: 37\n  Standby: no\n  Sample rate: " + rate + " Hz\n  HAL format: " + hal + " (X)\n  Channel mask: 0x00000003 (front-left, front-right)\n");
+        b.append("  Processing format: 0x6 (AUDIO_FORMAT_PCM_24_BIT_PACKED)\n  Output devices: " + dev + " (Y)\n  1 Tracks of which 1 are active\n");
+        b.append("    Type     Id Active Client(pid/uid) Session Port Id S  Flags   Format Chn mask  SRate ST Usg CT  G db  L dB  R dB  VS dB  PortVol dB  PortMuted   Server FrmCnt  FrmRdy F Underruns  Flushed BitPerfect InternalMute   Latency\n  Spat Meta Sce Silent Top\n");
+        for (String t : tracks) b.append(t).append('\n');
+        b.append("  " + (effects.length > 0 ? 1 : 0) + " Effect Chains\n");
+        if (effects.length > 0) b.append("    " + effects.length + " effects for session 0\n\tIn buffer                               Out buffer                                 Active tracks:\n");
+        for (String e : effects) {
+            String[] w = e.split(" ");
+            b.append("\tEffect ID 43:\n\t\tSession State Registered Internal Enabled Suspended:\n\t\t00000   " + (w[1].equals("y") ? "003" : "000") + "   y          n        " + w[1] + "       n\n");
+            b.append("\t\tDescriptor:\n\t\t- UUID: 41f6c0f4-5d8f-11ec-bf63-0242ac130002\n\t\t- name: " + w[0] + "\n\t\t- implementor: X\n\t\t\t10510        1  yes    yes      0      0\n");
+        }
+        b.append("  Local log:\n   12-21 00:54:14.358 AT::add       (0xb40000768d6ee648)         320     no   10948/  10495    1953     321 r  0x200 00000001 00000003  48000  3   1  0  -inf  -inf  -inf     0          -26      false 00068100  11532       0 f\n");
+        return b.toString();
+    }
+
+    static String realTrack(String format, String mask, int rate, String g, String l, String r, String sys, String muted) {
+        return String.format("             391    yes   26318/  10483    2537     394 A  0x000 %s %s %6d  3   1  2 %5s %5s %5s     0 %12s %10s 013E7500 144000  144000 A         0        0      false        false 1660.70 t    0", format, mask, rate, g, l, r, sys, muted);
+    }
+
+    /** 播放器 → 系统 → 扬声器：每一步有没有动过声音（真机 2026-12-21 的 Tidal 和椒盐）。 */
+    static void chainTests() {
+        String[] both = {"OplusAudioX y", "DAP y"};
+        // Tidal 24/96：解成 16 位送出，走混音
+        AudioDump.Playing p = one(real("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x2", both, realTrack("00000001", "00000003", 96000, "-32", "-6.2", "-6.2", "-26", "false")));
+        p.hardRate = AudioNames.hardwareRate("PJZ110", p.devices);
+        eq("音量列", p.volumes + "/" + p.left + "/" + p.right + "/" + p.system + "/" + p.systemMuted, "true/-6.2/-6.2/-26.0/false");
+        eq("两种音效都开着", p.dap + "/" + p.oplus, "true/true");
+        AudioText t = AudioText.of(p, "c2.android.flac.decoder", null, "手机扬声器", null, "0", true, "TIDAL", "音乐");
+        eq("混音：位深", t.lines.get(4), "位深：播放 16bit → 输出 24bit（补零）");
+        eq("混音：采样率（输出已经是 48k，不再提扬声器）", t.lines.get(5), "采样率：96kHz → 48kHz（重采样）");
+        eq("混音：音量", t.lines.get(6), "音量：播放器 −6.2 dB · 系统 −26 dB");
+        eq("混音：处理", t.lines.get(7), "处理：混音 · 杜比（音乐） · OPLUS 音效");
+        eq("混音：应用在最后", t.lines.get(8), "应用：TIDAL");
+        for (String l : t.lines) eq("混音：一行放得下 " + l, width(l) <= 18.0, true);
+        // Tidal 打开浮点输出后
+        p = one(real("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x2", both, realTrack("00000005", "00000003", 48000, "-41", "-6", "-6", "-35", "false")));
+        t = AudioText.of(p, "c2.android.flac.decoder", null, "手机扬声器", null, "0", true, "TIDAL", null);
+        eq("浮点：位深", t.lines.get(4), "位深：播放 32位浮点 → 输出 24bit");
+        eq("浮点：采样率没变", t.lines.get(5), "采样率：48kHz");
+        eq("浮点：音量去掉 .0", t.lines.get(6), "音量：播放器 −6 dB · 系统 −35 dB");
+        eq("浮点：处理没有场景名", t.lines.get(7), "处理：混音 · 杜比开 · OPLUS 音效");
+        // 椒盐直通 96k：没有音效链，扬声器硬件仍是 48k
+        p = one(real("AudioOut_7D", 1, "DIRECT", "96000", "0x5", "0x2", new String[0], realTrack("00000005", "00000003", 96000, "-23", "0", "0", "-23", "false")));
+        p.hardRate = AudioNames.hardwareRate("PJZ110", p.devices);
+        t = AudioText.of(p, null, null, "手机扬声器", null, "0", true, "椒盐音乐", "音乐");
+        eq("直通：采样率写出扬声器硬件", t.lines.get(5), "采样率：96kHz → 扬声器硬件 48kHz");
+        eq("直通：播放器没调音量", t.lines.get(6), "音量：播放器 0 dB · 系统 −23 dB");
+        eq("直通：处理", t.lines.get(7), "处理：直通 · 不经过杜比和系统音效");
+        eq("直通：处理一行放得下", width(t.lines.get(7)) <= 18.0, true);
+        // 别的机型、别的输出设备：不知道硬件采样率，不写
+        eq("别的机型不断言", AudioNames.hardwareRate("PKX110", 2), 0);
+        eq("蓝牙不断言", AudioNames.hardwareRate("PJZ110", 0x80), 0);
+        p.hardRate = 0;
+        eq("不知道硬件时只写到输出", AudioText.of(p, null, null, "USB 设备", null, "0", true, null, null).lines.get(5), "采样率：96kHz");
+        // 音效在链上但没启用、或被暂停：不算开着
+        p = one(real("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x2", new String[]{"OplusAudioX n", "DAP y"}, realTrack("00000005", "00000003", 48000, "-41", "-6", "-6", "-35", "false")));
+        eq("OPLUS 音效没启用", p.dap + "/" + p.oplus, "true/false");
+        p = one(real("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x2", new String[]{"OplusAudioX y", "DAP n"}, realTrack("00000005", "00000003", 48000, "-41", "-6", "-6", "-35", "false")));
+        eq("杜比没启用", AudioText.of(p, null, null, "手机扬声器", null, "0", true, null, "音乐").lines.get(7), "处理：混音 · 杜比未作用 · OPLUS 音效");
+        p = one(real("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x2", both, realTrack("00000005", "00000003", 48000, "-41", "-6", "-6", "-35", "false")).replace("y       n\n", "y       y\n"));
+        eq("音效被暂停", p.dap + "/" + p.oplus, "false/false");
+        // 待机时状态号变成 002，启用列还是 y
+        p = one(real("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x2", both, realTrack("00000005", "00000003", 48000, "-41", "-6", "-6", "-35", "false")).replace("   003   ", "   002   "));
+        eq("状态号不影响判断", p.dap + "/" + p.oplus, "true/true");
+        // 前一个输出的音效不会算到后一个头上
+        p = one(real("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x2", both) + real("AudioOut_9D", 1, "DIRECT", "96000", "0x1", "0x2", new String[0], realTrack("00000001", "00000003", 96000, "-38", "-6.2", "-6.2", "-32", "false")));
+        eq("音效只算本输出的", p.dap + "/" + p.oplus + "/" + p.system, "false/false/-32.0");
+        eq("直通 16 位原样", AudioText.of(p, null, null, "手机扬声器", null, "0", true, null, null).lines.get(4), "位深：输出 16bit");
+        // 静音、左右不同、旧系统没有这几列
+        p = one(real("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x2", both, realTrack("00000005", "00000003", 48000, "-inf", "-inf", "-inf", "-35", "true")));
+        eq("静音", AudioText.of(p, null, null, "手机扬声器", null, "0", true, null, null).lines.get(6), "音量：播放器静音 · 系统静音");
+        p = one(real("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x2", both, realTrack("00000005", "00000003", 48000, "-20", "-6", "-1e+01", "0", "false")));
+        eq("左右不同", AudioText.of(p, null, null, "手机扬声器", null, "0", true, null, null).lines.get(6), "音量：播放器左 −6 dB、右 −10 dB · 系统 0 dB");
+        p = one(thread("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x00000003", "0x2", true, track(20632, 10390, "00000001", "00000003", 48000, 1, "-26")));
+        eq("没有音量列就不写", p.volumes + "/" + AudioText.of(p, null, null, "手机扬声器", null, "0", true, "播放器", null).lines.get(6), "false/处理：混音 · 杜比开");
+        // 位深：文件 → 播放 → 输出
+        AudioText.Source f = src("FLAC", 2, 48000, 1500000);
+        String m16 = real("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x2", both, realTrack("00000001", "00000003", 48000, "-32", "0", "0", "-32", "false"));
+        f.bits = 16;
+        eq("16 位文件：补零无损", AudioText.of(one(m16), null, f, "手机扬声器", null, "0", true, null, null).lines.get(4), "位深：16bit → 输出 24bit（补零无损）");
+        f.bits = 24;
+        String cut = AudioText.of(one(m16), null, f, "手机扬声器", null, "0", true, null, null).lines.get(4);
+        eq("24 位文件只播 16 位", cut, "位深：24bit → 16bit → 24bit（丢 8 位）");
+        eq("丢位那行一行放得下", width(cut) <= 18.0, true);
+        eq("24 位文件只播 16 位、直通", AudioText.of(one(m16.replace("0x6 (X)", "0x1 (X)")), null, f, "手机扬声器", null, "0", true, null, null).lines.get(4), "位深：24bit → 输出 16bit（丢 8 位）");
+        eq("24 位文件播浮点：没丢", AudioText.of(one(m16.replace(" 00000001 00000003", " 00000005 00000003")), null, f, "手机扬声器", null, "0", true, null, null).lines.get(4), "位深：24bit → 32位浮点 → 输出 24bit");
+        eq("浮点输出成 16 位", AudioText.of(one(m16.replace(" 00000001 00000003", " 00000005 00000003").replace("0x6 (X)", "0x1 (X)")), null, null, "手机扬声器", null, "0", true, null, null).lines.get(4), "位深：播放 32位浮点 → 输出 16bit（丢 8 位）");
+        f = src("DSD", 2, 2822400, 5644800);
+        f.bits = 1;
+        eq("DSD 转 PCM 不说无损", AudioText.of(one(m16), null, f, "手机扬声器", null, "0", true, null, null).lines.get(4), "位深：1bit → 16bit → 24bit（补零）");
+        // 文件和播放采样率不同（HE-AAC 会翻倍）：那一步不说是重采样
+        eq("HE-AAC 翻倍", AudioText.of(one(m16), "c2.android.aac.decoder", src("AAC", 2, 24000, 64000), "手机扬声器", null, "0", true, null, null).lines.get(5), "采样率：24kHz → 48kHz");
     }
 
     /** 编一套假后台回答：pid 100 在放 PCM，名单/拆轨/文件随意配 */

@@ -365,6 +365,7 @@ public final class AudioInfo {
             btAt = now;
         }
         btDevice = p.devices;
+        p.hardRate = AudioNames.hardwareRate(android.os.Build.MODEL, p.devices);
         boolean dolby = DolbyStateStore.INSTANCE.isEnabled(ctx);
         show(AudioText.of(p, snap.format, device(p.devices), bt, spat(), dolby, app(p.uid),
                 dolby ? profileName(DolbyStateStore.INSTANCE.currentProfile(ctx)) : null));

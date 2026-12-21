@@ -24,42 +24,55 @@ public final class AudioDump {
         public int rate;            // 这路声音的采样率
         public int usage;
         public boolean muted;
-        public boolean dap;         // 这个输出上有没有杜比音效
+        public boolean dap;         // 这个输出上的杜比音效开着没有
+        public boolean oplus;       // 这个输出上的 OPLUS 系统音效开着没有
+        public boolean volumes;     // 下面几项音量读到了没有（旧系统的表里没有）
+        public double left, right;  // 播放器自己调的音量（dB，静音是负无穷）
+        public double system;       // 系统给这路声音的音量（dB）
+        public boolean systemMuted; // 系统把这路声音静音了
+        public int hardRate;        // 输出硬件固定的采样率，不知道是 0（状态文字里没有，由调用方填）
     }
 
     private static final Pattern THREAD = Pattern.compile("^\\S[^\\n]*thread 0x[0-9a-f]+, name ([^,]+), tid \\d+, type (\\d+) \\((\\w+)\\)");
     private static final Pattern HEX = Pattern.compile("0x([0-9a-fA-F]+)");
     private static final Pattern TRACK = Pattern.compile("^\\s+(?:\\S{1,2}\\s+)?(\\d+)\\s+(yes|no)\\s+(\\d+)/\\s*(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(\\S+)\\s+0x([0-9a-fA-F]+)\\s+([0-9A-Fa-f]{8})\\s+([0-9A-Fa-f]{8})\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(\\S+)");
+    private static final String DB = "\\s+(-?(?:inf|[0-9][0-9.e+-]*))";
+    /** 接在总音量后面的几列：播放器左、右，淡入淡出，系统音量，系统静音。后两列新系统才有，认不全就都不要。 */
+    private static final Pattern VOLUMES = Pattern.compile("^" + DB + DB + DB + DB + "\\s+(true|false)\\s");
 
     public static List<Playing> parse(String dump) {
         List<Playing> out = new ArrayList<>();
         Playing cur = null;
         List<Playing> here = new ArrayList<>();
         boolean log = false;
-        boolean dap = false;
+        boolean state = false, on = true;     // 下一行是音效状态；这个音效开着没有（没写状态的当开着）
         for (String line : dump.split("\n")) {
             Matcher t = THREAD.matcher(line);
             if (t.find()) {
-                finish(out, here, cur, dap);
+                finish(out, here, cur);
                 cur = new Playing();
                 cur.threadType = Integer.parseInt(t.group(2));
                 log = false;
-                dap = false;
+                state = false;
+                on = true;
                 continue;
             }
             if (cur == null) continue;
             if (!line.isEmpty() && !Character.isWhitespace(line.charAt(0)) && line.contains(" thread 0x")) {
-                finish(out, here, cur, dap);
+                finish(out, here, cur);
                 cur = null;
                 continue;
             }
             String s = line.trim();
+            if (state) { on = effectOn(s); state = false; continue; }
             if (s.startsWith("Local log")) log = true;
             if (s.startsWith("Sample rate: ")) cur.threadRate = number(s, 13);
             else if (s.startsWith("HAL format: ")) cur.halFormat = (int) hex(s);
             else if (s.startsWith("Channel mask: ")) cur.halMask = hex(s);
             else if (s.startsWith("Output devices: ")) cur.devices = hex(s);
-            else if (s.equals("- name: DAP")) dap = true;
+            else if (s.startsWith("Session State Registered Internal Enabled Suspended")) state = true;
+            else if (s.equals("- name: DAP")) cur.dap |= on;
+            else if (s.equals("- name: OplusAudioX")) cur.oplus |= on;
             else if (!log && (s.contains(" yes ") || s.startsWith("yes "))) {
                 Matcher m = TRACK.matcher(line);
                 if (m.find() && m.group(2).equals("yes")) {
@@ -74,15 +87,39 @@ public final class AudioDump {
                     p.rate = Integer.parseInt(m.group(11));
                     p.usage = Integer.parseInt(m.group(13));
                     p.muted = m.group(15).equals("-inf");
+                    volumes(p, line.substring(m.end()));
                     here.add(p);
                 }
             }
         }
-        finish(out, here, cur, dap);
+        finish(out, here, cur);
         return out;
     }
 
-    private static void finish(List<Playing> out, List<Playing> here, Playing th, boolean dap) {
+    /** 音效状态行：会话 状态 登记 内部 启用 暂停。待机时状态号会变，启用那一列不变，所以看启用。 */
+    private static boolean effectOn(String s) {
+        String[] w = s.split("\\s+");
+        return w.length < 6 || w[4].equals("y") && !w[5].equals("y");
+    }
+
+    private static void volumes(Playing p, String rest) {
+        Matcher m = VOLUMES.matcher(rest);
+        if (!m.find()) return;
+        try {
+            p.left = db(m.group(1));
+            p.right = db(m.group(2));
+            p.system = db(m.group(4));
+            p.systemMuted = m.group(5).equals("true");
+            p.volumes = true;
+        } catch (NumberFormatException ignored) {
+        }
+    }
+
+    private static double db(String s) {
+        return s.equals("-inf") ? Double.NEGATIVE_INFINITY : Double.parseDouble(s);
+    }
+
+    private static void finish(List<Playing> out, List<Playing> here, Playing th) {
         if (th != null && th.threadType != 3 && th.threadType != 6) {
             for (Playing p : here) {
                 p.threadType = th.threadType;
@@ -90,7 +127,8 @@ public final class AudioDump {
                 p.halFormat = th.halFormat;
                 p.halMask = th.halMask;
                 p.devices = th.devices;
-                p.dap = dap;
+                p.dap = th.dap;
+                p.oplus = th.oplus;
                 out.add(p);
             }
         }

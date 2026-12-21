@@ -77,7 +77,7 @@ public final class AudioInfoRow {
         }
         int v = state.getValue();
         boolean zh = AudioInfo.zh();
-        String sub = zh ? "播放时在通知栏显示设备、解码器、声道、码率、位深" : "While playing, show device, decoder, channels, bitrate and bit depth";
+        String sub = zh ? "播放时在通知栏显示设备、解码器、声道、码率、位深、音量" : "While playing, show device, decoder, channels, bitrate, bit depth and volume";
         if (v == 2) sub = zh ? "还没允许通知：关掉再打开一次，选“允许”" : "Notifications are not allowed yet: turn this off and on again, then allow";
         ModernComponentsKt.ModernSettingSwitch(
                 zh ? "通知显示音频信息" : "Audio info notification",
