@@ -6,7 +6,9 @@
 
 面向 **一加 13（PJZ110）· Android 17（ColorOS 17）· KernelSU + NoMount** 的杜比全景声模块修复、二进制补丁与构建源码。
 
-当前版本：`1.5.6`（`versionCode 135`）。已适配系统：`PJZ110_17.0.1.202(CN01)`、`PJZ110_17.0.2.300(CN01)`。原模块作者：科比；修复与增强：Andrea-lyz。
+当前版本：`1.6.0`（`versionCode 136`）。已适配系统：`PJZ110_17.0.1.202(CN01)`、`PJZ110_17.0.2.300(CN01)`。原模块作者：科比；修复与增强：Andrea-lyz。
+
+**从 1.5.6 更新**：88.2 kHz 直通搬到了 [ColorOS 音乐增强](https://github.com/Andrea-lyz/ColorOS-Audio-Policy-Patcher-Enhancer) 模块。只更新本模块的话，88.2 kHz 的歌会回到混音；要继续直通，请两个都装（见 [88.2 kHz 直通](#882-khz-直通)）。
 
 **在线更新**：从 1.5.6 起，`module.prop` 里带了 `updateJson`。手动刷一次带它的版本后，以后发新版时 KernelSU 管理器的「模块」页会提示更新，可直接下载安装，并显示这一版的更新说明（详见 [在线更新](#在线更新kernelsu-updatejson)）。
 
@@ -56,7 +58,7 @@
    - 崩溃自动存档（`crash.sh`、`codeclog.sh`）。
 5. **杜比 App 修复与实时音频信息通知**（`app/src/`、`app/helper/audioinfo.c`）
    - 修复切场景与“按设备记忆音效”把未修改项覆盖为“关”、破坏场景出厂调音的问题。
-   - 新增“通知显示音频信息”（蓝牙编码、解码器、声道、位深、采样率、音量、混音/直通、空间音频/杜比/OPLUS 音效状态及当前音效场景）：原生编号 / 解码器名单 / 活跃拆轨 / 在动文件几份证据由同一条合成路径产出，通知与 App 显示一致；只归因证据明确的解码器与独占系统播放器的应用，避免把资源列表顺序或已停用的解码器当成当前音源，也不显示别的应用暂停着的歌。
+   - 新增“通知显示音频信息”（蓝牙编码、解码器、声道、位深、采样率、音量、混音/直通、空间音频/杜比/OPLUS 音效状态及当前音效场景，并写明每一步有没有补零、丢位、重采样，见 [通知显示音频信息](#通知显示音频信息)）：原生编号 / 解码器名单 / 活跃拆轨 / 在动文件几份证据由同一条合成路径产出，通知与 App 显示一致；只归因证据明确的解码器与独占系统播放器的应用，避免把资源列表顺序或已停用的解码器当成当前音源，也不显示别的应用暂停着的歌。
    - 子类型只在证据确凿时报：AC4 IMS 限 dac4 里 v2 + 带编号 + 立体声 + 预虚拟化（常配同编号 v1 立体声兜底），AC4 A-JOC 取 `b_ajoc` 且对象数全篇无矛盾才报数，E-AC3 JOC 由 dec3 扩展标记或原生编号 `0x0a000001` 认定；按 ISO-BMFF 结构走进 `stsd` 的 `ac-4`/`ec-3` 条目读配置，结构截断、版本混杂、条目歧义或加密（`enca`）一律回落通用 AC4/E-AC3，通用杜比解码器只按证据加细、具体子格式绝不降级。读不到文件头时（如 Amazon 的加密在线流、应用把歌复制到私有目录再播），改看解码器自己的证据：杜比解码核心每解一帧都会报告输入节目的类型（对象内容 / IMS / 普通声道），模块只改原厂外层的一条指令（`build.py` 的 `AC4_KIND_LOG`），让它在每个解码器的第一帧、以及中途换了类型时把这个值打进日志，后台小程序读到后回给 App；当前应用用的是唯一在解码的杜比 AC4 解码器时，就按它显示 AC4 IMS / AC4 A-JOC（没有文件头就没有对象数）/ AC4，扬声器和耳机都一样，文件头和它对不上时以解码器为准。只有旧的解码库不报类型时，才退回“第一帧没有对象”的推断，并在通知的解码器行注明「推断」。`AC4_IMS=1` 时声道行显示 `2 → 7.1.4 → 空间音频 → 2`。
    - 系统播放器正在读哪个文件按实际读取位置判断：有的音乐应用（如欢太音乐）会一直开着前几首歌的文件，不再因此读错文件头、把 AC4 A-JOC / E-AC3 JOC 写成通用 AC4 / E-AC3。FLAC 由系统解析后以 `audio/raw` 交给 `c2.android.raw.decoder`，显示为 FLAC 而不是 PCM。
    - 参考：[audio-hal-enums.h](https://android.googlesource.com/platform/system/media/+/refs/heads/main/audio/include/system/audio-hal-enums.h)、[ResourceManagerService.cpp](https://android.googlesource.com/platform/frameworks/av/+/refs/heads/main/services/mediaresourcemanager/ResourceManagerService.cpp)、[AC4Parser.cpp](https://android.googlesource.com/platform/frameworks/av/+/refs/heads/main/media/module/extractors/mp4/AC4Parser.cpp)、[Dolby AC-4 IMS](https://ott.dolby.com/OnDelKits/AC-4/Dolby_AC-4_Online_Delivery_Kit_1.5/Documentation/Specs/AC4_DASH/help_files/topics/ac4_dash_c_signal_IMS.html)、[DDP Atmos ISOBMFF](https://ott.dolby.com/OnDelKits/DDP/Dolby_Digital_Plus_Online_Delivery_Kit_v1.5/Documentation/Playback/SDM/help_files/topics/c_id_ddp_atmos_isobmff_2.html)。
@@ -266,13 +268,33 @@ adb shell dumpsys media.audio_flinger | grep -E 'Output thread|000C003F'
 
 ---
 
+## 通知显示音频信息
+
+杜比 App →“高级”→“通知显示音频信息”，默认关。放歌时在通知里写出声音从文件到耳朵经过了什么，停下后自动收起；灭屏时不读。
+
+| 行 | 写什么 |
+|---|---|
+| 设备、解码器 | 扬声器 / 蓝牙编码；由杜比解码器还是系统解码器解码 |
+| 声道、码率 | 文件的声道或对象数，经空间音频或混成几声道后输出 |
+| 位深 | 每一段的位深。16 → 24 位标“补零无损”，截掉的标“丢几位”；在线播放读不到文件时只标“补零” |
+| 采样率 | 有没有被混音重采样；这台手机的扬声器硬件固定 48 kHz，也会写出来 |
+| 音量 | 播放器自己调的和系统音量，各是多少 dB |
+| 处理 | 混音 / 直通 / 硬件解码，杜比、空间音频、OPLUS 音效有没有真的在作用 |
+
+---
+
 ## 88.2 kHz 直通
 
-这个功能只在 1.5.6 里，之后搬到了 [ColorOS 音乐增强](https://github.com/Andrea-lyz/ColorOS-Audio-Policy-Patcher-Enhancer) 模块（原“Salt Music音频增强”，4.0.0 起），原理、自检和适配新系统的方法都在那边的 README。它和杜比无关，本模块不再改音频策略库。
+1.6.0 起不在本模块里，搬到了 [ColorOS 音乐增强](https://github.com/Andrea-lyz/ColorOS-Audio-Policy-Patcher-Enhancer)（原“Salt Music音频增强”，4.0.0 起）。它和杜比无关，本模块不再改音频策略库；原理、自检和适配新系统的方法都在那边的 README。
 
-- 想继续用：装 ColorOS 音乐增强。它第一次安装时会沿用本模块 `config.conf` 里的 `DIRECT_88K` 设置，所以先装它、再更新本模块最省事。
-- 只更新其中一个也不会冲突：本模块还是 1.5.6 时，由本模块提供，对方认出来就不再重复挂。
-- 直通的声音不经过杜比音效和手机自带音效。
+| 你装的 | 88.2 kHz 的歌 |
+|---|---|
+| 本模块 1.6.0 + ColorOS 音乐增强 4.0.0 | 直通，另有音量补偿、按播放器设置（Tidal 也能直通） |
+| 只有本模块 1.6.0 | 系统原样：转成 48 kHz 走混音，96 kHz 起才直通 |
+| 本模块 1.5.6 + ColorOS 音乐增强 4.0.0 | 由 1.5.6 提供直通，不冲突，但没有音量补偿和按播放器设置 |
+
+- **想继续用直通**：先装 ColorOS 音乐增强，再更新本模块，然后重启一次。它第一次安装时会沿用本模块 `config.conf` 里的 `DIRECT_88K` 设置。
+- 直通的声音不经过杜比音效和手机自带音效，想要杜比的播放器在那边选“默认”。
 
 ---
 
@@ -327,7 +349,7 @@ curl -fL -o "一加13官方c17103杜比全景+解码器_KSU_1.zip" \
   https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/download/upstream-base/op13_c17103_dolby_ksu_orig.zip
 
 python3 build_app.py          # 生成 app/out/（首次会生成本地签名或使用 KEYSTORE_PATH）
-python3 build.py              # 生成 dist/dolby_pjz110_fix-1.5.6.zip
+python3 build.py              # 生成 dist/dolby_pjz110_fix-1.6.0.zip
 python3 patch/run_hook_ac4.py # AC-4 补丁逐条指令仿真（1555 项，100% 指令覆盖）
 bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（197 项）
 ```
@@ -336,7 +358,7 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（197 �
 
 ## 使用 GitHub Actions 自动发布 Release
 
-推送 `v*` 标签（如 `git tag v1.5.6 && git push origin v1.5.6`）或在 Actions 页面手动触发 **Release** 即可自动创建 GitHub Release 并附带 `CHANGELOG.md` 对应章节和 `SHA256SUMS.txt`（打出完整模块包时还会附上在线更新用的 `update.json`、`changelog.md`，见下方 [在线更新](#在线更新kernelsu-updatejson)）：
+推送 `v*` 标签（如 `git tag v1.6.0 && git push origin v1.6.0`）或在 Actions 页面手动触发 **Release** 即可自动创建 GitHub Release 并附带 `CHANGELOG.md` 对应章节和 `SHA256SUMS.txt`（打出完整模块包时还会附上在线更新用的 `update.json`、`changelog.md`，见下方 [在线更新](#在线更新kernelsu-updatejson)）：
 
 - **默认模式（不配 Secrets）**：自动验证全部开源补丁与单测，并发布 `dolby-pjz110-fix-patches-<tag>.tar.gz`；完整模块包可手动附到 Release 页面。
 - **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,555 + 197 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
