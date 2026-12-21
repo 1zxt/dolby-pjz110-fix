@@ -64,7 +64,7 @@ sed -i "s|@PREINIT@|$P|g" "$MODPATH/initrc/dolby.rc" || abort '写入启动配�
 if grep -q '@PREINIT@' "$MODPATH/initrc/dolby.rc"; then abort '启动配置不完整'; fi
 
 # 更新模块时保留原来的设置
-for k in FREEZE_OPLUS FIX_AC3 FIX_SPAT AC4_MC AC4_IMS DIRECT_88K AUDIO_INFO SAVE_LOG; do
+for k in FREEZE_OPLUS FIX_AC3 FIX_SPAT AC4_MC AC4_IMS AUDIO_INFO SAVE_LOG; do
     old=$(sed -n "s/^$k=\([01]\).*/\1/p" "/data/adb/modules/$ID/config.conf" 2>/dev/null | tail -n 1)
     [ -z "$old" ] || sed -i "s/^$k=.*/$k=$old/" "$MODPATH/config.conf"
 done
@@ -110,12 +110,12 @@ else
     ui_print '- 游戏（如三角洲行动）可开杜比全景声，由杜比游戏音效渲染（和原生杜比机一样），可在 config.conf 里改'
     ui_print '  （别在 NoMount 里排除游戏，否则游戏看不到本模块）'
 fi
-# 已装本模块时读到的是改好的副本，也算正常
-if ! grep -qE "^EXT_(STOCK|OUT)=$(sha /system_ext/lib64/libaudiopolicyextimpl.so) " "$MODPATH/hiresdirect.sh" ||
-   ! grep -qE "^APM_(STOCK|OUT)=$(sha /system/lib64/libaudiopolicymanagerdefault.so) " "$MODPATH/hiresdirect.sh"; then
-    ui_print '- 系统音频策略库和适配的版本不同，88.2kHz 直通不改，其他功能照常'
+# 1.5.6 带的 88.2kHz 直通搬去了另一个模块，它装上时会沿用这里的 DIRECT_88K 设置
+if [ -d /data/adb/modules/coloros_music_enhance ]; then
+    ui_print '- 88.2kHz 直通由“ColorOS 音乐增强”模块提供'
 else
-    ui_print '- 播放器申请直通时，88.2kHz 的歌也能直通（原来 96kHz 起），可在 config.conf 里关'
+    ui_print '- 88.2kHz 直通已搬到“ColorOS 音乐增强”模块，要用请另外安装：'
+    ui_print '  github.com/Andrea-lyz/ColorOS-Audio-Policy-Patcher-Enhancer'
 fi
 ui_print '- 想在通知栏看当前音频信息：杜比 App → 高级 → 打开“通知显示音频信息”'
 ui_print "- 出错时自动存档到 $LOGS，可在 config.conf 里关"
