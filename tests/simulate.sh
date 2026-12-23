@@ -658,6 +658,10 @@ ok '不建新目录：杜比 App 直接放进 /system_ext/priv-app' 'unzip -p "$
 ok '音频信息：小程序、App 和生成时的一致' '( while read -r s f; do case "$f" in *.apk) f=$APK ;; esac; [ "$(in_zip "$f")" = "$s" ] || exit 1; done < "$HERE/app/out/sha256.txt" ) && unzip -Z "$ZIP" audioinfo | grep -q "^-rwxr-xr-x"'
 ok '不建新目录：两个服务从 /system_ext/lib64 找库' '( for f in dolbycodecservice vendor.dolby.dms.service; do unzip -p "$ZIP" system/system_ext/bin/hw/$f | grep -qa "\$ORIGIN/../../lib64/dolbyaidl" && exit 1; unzip -p "$ZIP" system/system_ext/bin/hw/$f | grep -qa "\$ORIGIN/../../lib64" || exit 1; done )'
 ok '不建新目录：杜比配置改读 /odm/etc/dolby' '( for f in system/system_ext/lib64/libdlbdsservice_dolby.so system/vendor/lib64/libdlbdsservice.so; do unzip -p "$ZIP" $f | grep -qa "/vendor/etc/dolby" && exit 1; unzip -p "$ZIP" $f | grep -qa "/odm/etc////dolby/dax-default.xml" || exit 1; done )'
+ok '不加新文件名：/vendor/etc 只替换原厂就有的解码清单' '[ "$(unzip -p "$ZIP" files.tsv | cut -f2 | grep -E "^/vendor/etc/[^/]+$")" = /vendor/etc/media_codecs_vendor_audio.xml ] && ! unzip -l "$ZIP" | grep -q media_codecs_c2_audio'
+MC=system/vendor/etc/media_codecs_vendor_audio.xml
+ok '解码清单：去掉杜比那两段就是原厂文件' '[ "$(unzip -p "$ZIP" $MC | sed "/<MediaCodec name=\"c2.dolby/,/<.MediaCodec>/d" | sha256sum | cut -d" " -f1)" = 7243761f12b860cd9edc37295f3f3452d159e11249baab8525e59f65f5e392dc ]'
+ok '解码清单：杜比那两段和原模块一样' '[ "$(unzip -p "$ZIP" $MC | sed -n "/<MediaCodec name=\"c2.dolby/,/<.MediaCodec>/p" | sha256sum)" = "$(unzip -p "$SRC" system/vendor/etc/media_codecs_c2_audio.xml | sed -n "/<MediaCodec name=\"c2.dolby/,/<.MediaCodec>/p" | sha256sum)" ]'
 ok '补丁：AC4 解码器是补好的' '[ "$(in_zip $AC4)" = 2b22e8c322b8c7994571e97ab1b842e4e8555d47ab79bc6b77742ebd6ddee072 ]'
 ok '补丁：解码器那个库是补好的' '[ "$(in_zip $HAL)" = 53b86a55f9a43dd7fdf0cdf4441db5746d7e7102a2bba1e1b97f74fe8b320e04 ]'
 # AC4 解码器改过的地方（从 0 数的 4 字节，每处都得改到）：代码段大小 2 处（0x140、0x148）、
@@ -684,7 +688,7 @@ while IFS=$'	' read -r s _ _; do # 除了补过的库、精简过的解码清单
 done < <(unzip -p "$ZIP" files.tsv)
 ok '补丁：其他文件和原模块完全一样' '[ "$(echo $diff | tr " " "
 " | sort | tr "
-" " ")" = "LunarisDolby.apk audio_effects_config.xml dolbycodecservice libcodec2_soft_ac4dec_dolby.so libdlbdsservice.so libdlbdsservice_dolby.so libdmshal_dolby.so libspatializerparamstorage.so libswdapaidl.so libswgdp.so libswgdpaidl.so media_codecs_c2_audio.xml vendor.dolby.dms.service " ] && [ "$same" = 43 ]'
+" " ")" = "LunarisDolby.apk audio_effects_config.xml dolbycodecservice libcodec2_soft_ac4dec_dolby.so libdlbdsservice.so libdlbdsservice_dolby.so libdmshal_dolby.so libspatializerparamstorage.so libswdapaidl.so libswgdp.so libswgdpaidl.so media_codecs_vendor_audio.xml vendor.dolby.dms.service " ] && [ "$same" = 43 ]'
 ok '补丁：文件大小没变，登记表对得上' '[ "$(unzip -p "$ZIP" files.tsv | awk -F"	" -v a=$AIDL -v b=$HAL -v c=$AC4 "\$1==a||\$1==b||\$1==c{print \$3}" | sort | tr "
 " " ")" = "337721 348113 3664001 " ]'
 if command -v gcc >/dev/null; then

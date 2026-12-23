@@ -34,6 +34,10 @@ now=$(sha /odm/etc/audio_effects_config.xml)
 known=
 for s in "$EFFECTS_STOCK" "$EFFECTS_OURS" $EFFECTS_OLD; do [ "$now" != "$s" ] || known=1; done
 [ -n "$known" ] || abort '系统音效配置与适配版本不同'
+# 杜比解码器并进了系统原有的这份清单；系统那份里如果有我们没带上的解码器，换掉会丢，就不装
+for c in $(sed -n 's/.*<MediaCodec name="\([^"]*\)".*/\1/p' /vendor/etc/media_codecs_vendor_audio.xml 2>/dev/null); do
+    grep -qF "<MediaCodec name=\"$c\"" "$MODPATH/system/vendor/etc/media_codecs_vendor_audio.xml" || abort "系统解码清单与适配版本不同：$c"
+done
 
 set_perm_recursive "$MODPATH" 0 0 0755 0644
 while IFS="$tab" read -r source mode label; do
