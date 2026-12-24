@@ -6,15 +6,15 @@ M="$MODPATH"
 [ "$KSU" = true ] || abort '只支持 KernelSU'
 /data/adb/ksud initrc --help >/dev/null 2>&1 || abort '这个 KernelSU 不支持 initrc'
 [ -x "$BB" ] || abort '缺少 KernelSU busybox'
-[ "$(getprop ro.product.model)" = PJZ110 ] || abort '只支持一加 13（PJZ110）'
+[ "$(getprop ro.product.model)" = PKR110 ] || abort '只支持一加 Ace 5 Pro（PKR110）'
 [ "$(getprop ro.build.version.sdk)" = 37 ] || abort '只支持 Android 17'
 [ ! -d "/data/adb/modules/$OLD_ID" ] || abort '请先卸载原来的杜比模块并重启'
-[ ! -d "/data/adb/modules/$TEST_ID" ] || abort '请先卸载之前的测试版（dolby_pjz110_nm）并重启'
 problem=$(nomount_problem)
 [ -z "$problem" ] || abort "NoMount 不可用：$problem"
 [ -d /metadata ] || abort '没有 /metadata 分区'
 
 sha() { set -- $(sha256sum "$1" 2>/dev/null); echo "$1"; }
+VENDOR_ETC=/vendor/etc
 # 解码器的库直接放进 /system_ext/lib64，系统里不能已有同名文件（本模块自己放的除外）
 rules=$("$NM_DIR/bin/nm" rule list 2>/dev/null)
 while IFS="$tab" read -r source target size label; do
@@ -34,8 +34,14 @@ now=$(sha /odm/etc/audio_effects_config.xml)
 known=
 for s in "$EFFECTS_STOCK" "$EFFECTS_OURS" $EFFECTS_OLD; do [ "$now" != "$s" ] || known=1; done
 [ -n "$known" ] || abort '系统音效配置与适配版本不同'
-# 杜比解码器并进了系统原有的这份清单；系统那份里如果有我们没带上的解码器，换掉会丢，就不装
-for c in $(sed -n 's/.*<MediaCodec name="\([^"]*\)".*/\1/p' /vendor/etc/media_codecs_vendor_audio.xml 2>/dev/null); do
+# 1.6.1 把 Dolby entries 从 c2 清单搬进原厂已有的 vendor_audio 清单。
+# 允许首次安装时的原厂字节，及 1.6.1 已替换后的字节；拒绝未知系统清单，避免覆盖其他模块/OTA 的 codec。
+codecs_c2=$(sha "$VENDOR_ETC/media_codecs_c2_audio.xml")
+[ "$codecs_c2" = "$CODECS_C2_STOCK" ] || [ "$codecs_c2" = "$CODECS_C2_OURS" ] || abort "系统 C2 音频解码清单与适配版本不同：$codecs_c2"
+codecs_vendor=$(sha "$VENDOR_ETC/media_codecs_vendor_audio.xml")
+[ "$codecs_vendor" = "$CODECS_VENDOR_STOCK" ] || [ "$codecs_vendor" = "$CODECS_VENDOR_OURS" ] || abort '系统 Vendor 音频解码清单与适配版本不同'
+# vendor_audio 中原有的 decoder 都必须仍在合并后的文件中；不默默丢失 OEM codec。
+for c in $(sed -n 's/.*<MediaCodec name="\([^"]*\)".*/\1/p' "$VENDOR_ETC/media_codecs_vendor_audio.xml" 2>/dev/null); do
     grep -qF "<MediaCodec name=\"$c\"" "$MODPATH/system/vendor/etc/media_codecs_vendor_audio.xml" || abort "系统解码清单与适配版本不同：$c"
 done
 
@@ -84,7 +90,7 @@ touch "$MODPATH/skip_mount"
 [ ! -d "/data/adb/modules/$ID/.runtime" ] || cp -a "/data/adb/modules/$ID/.runtime" "$MODPATH/"
 rm -f "$MODPATH/.runtime/player.off"
 
-ui_print '- 已适配 PJZ110 当前系统和 NoMount'
+ui_print '- 已适配 PKR110 当前系统和 NoMount'
 ui_print '- 开机失败一次，下次会自动停用'
 ui_print '- 系统更新后会自动停用，重新安装即可'
 ui_print '- 重启后约 2 分钟，可点“操作”查看状态'
@@ -94,10 +100,7 @@ if [ "$(sha /system_ext/lib64/liboplusmediaplayerservice.so)" = "$PLAYER_STOCK" 
 else
     ui_print '- 系统播放器和适配的版本不同，不修 AC3，其他功能照常'
 fi
-# 认得的版本见 stock.conf 的 NUPLAYER_STOCK（校验值:代码段位置:系统版本）
-nu=$(sha /system/lib64/libmediaplayerservice.so)
-case " $NUPLAYER_STOCK" in *" ${nu:-none}:"*) nu_ok=1 ;; *) nu_ok= ;; esac
-if [ -n "$nu_ok" ]; then
+if [ "$(sha /system/lib64/libmediaplayerservice.so)" = "$NUPLAYER_STOCK" ]; then
     ui_print '- 配合手机自带的空间音频，可在 config.conf 里关'
     ui_print '- AC4 在耳机空间音频开着时输出 7.1.4，转头有效，可在 config.conf 里关'
 else
@@ -108,7 +111,7 @@ ui_print '- 耳机空间音频默认用 SADIE II D2 头部模型，转头更平�
 game=$(sed -n 's/^ATMOS_GAME=\([0-3]\).*/\1/p' "$MODPATH/config.conf" | tail -n 1)
 if ! grep -qE "^(STOCK_SHA|OUT_SHA1|OUT_SHA2|OUT_SHA3)=$(sha /system/lib64/libwilhelm.so) " "$MODPATH/atmosgame.sh"; then
     ui_print '- 系统 OpenSL ES 库和适配的版本不同，游戏杜比全景声不改，其他功能照常'
-elif [ "$game" = 3 ] && ! grep -qE "^AF_(STOCK|OUT)_[0-9]+=$(sha /system/lib64/libaudioflinger.so) " "$MODPATH/atmosgame.sh"; then
+elif [ "$game" = 3 ] && ! grep -qE "^(AF_STOCK|AF_OUT)=$(sha /system/lib64/libaudioflinger.so) " "$MODPATH/atmosgame.sh"; then
     ui_print '- 系统 AudioFlinger 库和适配的版本不同，游戏杜比全景声不改，其他功能照常'
 else
     ui_print '- 游戏（如三角洲行动）可开杜比全景声，由杜比游戏音效渲染（和原生杜比机一样），可在 config.conf 里改'

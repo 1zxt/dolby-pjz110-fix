@@ -1,41 +1,43 @@
-# 杜比全景+解码器（PJZ110 / NoMount 版）
+# 杜比全景+解码器（PKR110 / NoMount 版）
 
-[![CI](https://github.com/Andrea-lyz/dolby-pjz110-fix/actions/workflows/ci.yml/badge.svg)](https://github.com/Andrea-lyz/dolby-pjz110-fix/actions/workflows/ci.yml)
-[![Release](https://github.com/Andrea-lyz/dolby-pjz110-fix/actions/workflows/release.yml/badge.svg)](https://github.com/Andrea-lyz/dolby-pjz110-fix/actions/workflows/release.yml)
+[![CI](https://github.com/Andrea-lyz/dolby-pkr110-fix/actions/workflows/ci.yml/badge.svg)](https://github.com/Andrea-lyz/dolby-pkr110-fix/actions/workflows/ci.yml)
+[![Release](https://github.com/Andrea-lyz/dolby-pkr110-fix/actions/workflows/release.yml/badge.svg)](https://github.com/Andrea-lyz/dolby-pkr110-fix/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-面向 **一加 13（PJZ110）· Android 17（ColorOS 17）· KernelSU + NoMount** 的杜比全景声模块修复、二进制补丁与构建源码。
+面向 **一加 Ace 5 Pro（PKR110）· Android 17（ColorOS 17）· KernelSU + NoMount** 的杜比全景声模块修复、二进制补丁与构建源码。
 
-当前版本：`1.6.1`（`versionCode 137`）。已适配系统：`PJZ110_17.0.1.202(CN01)`、`PJZ110_17.0.2.300(CN01)`。原模块作者：科比；修复与增强：Andrea-lyz。
+当前版本：`1.6.1`（`versionCode 137`）。已适配系统：`PKR110_17.0.0.102(CN01)`。上游基线：[Andrea-lyz/dolby-pjz110-fix](https://github.com/Andrea-lyz/dolby-pjz110-fix) tag `v1.6.1` / HEAD `abdad270`。原模块作者：科比；通用修复与增强：Andrea-lyz；PKR110 适配：本分支。
 
-**从 1.5.6 更新**：88.2 kHz 直通搬到了 [ColorOS 音乐增强](https://github.com/Andrea-lyz/ColorOS-Audio-Policy-Patcher-Enhancer) 模块。只更新本模块的话，88.2 kHz 的歌会回到混音；要继续直通，请两个都装（见 [88.2 kHz 直通](#882-khz-直通)）。
+**从 1.5.6 更新**：上游 1.6.0 不再包含杜比模块内的 88.2 kHz 直通。本次按上游 HEAD 同步；单独更新杜比模块会使 88.2 kHz 曲目回到系统混音。若要继续直通，请先安装 ColorOS 音乐增强 4.0.0，再更新本模块并重启；原 1.5.6 的 `DIRECT_88K` 设置由增强模块读取。详见 [88.2 kHz 直通](#882-khz-直通)。
 
-**在线更新**：从 1.5.6 起，`module.prop` 里带了 `updateJson`。手动刷一次带它的版本后，以后发新版时 KernelSU 管理器的「模块」页会提示更新，可直接下载安装，并显示这一版的更新说明（详见 [在线更新](#在线更新kernelsu-updatejson)）。
+> **同步与验证范围**：本分支同步上游 1.6.1（HEAD `abdad270`）的 manifest 处理与版本变更，并保留 PKR110 专属校验值、偏移和路径。PKR110 原厂 `media_codecs_c2_audio.xml` 还含 QTI decoder / encoder，因此只从该文件移出两条 Dolby decoder block，QTI 内容原样保留；两条 Dolby block 加入设备已经存在的 `media_codecs_vendor_audio.xml`，不新增 `/vendor/etc` 文件名。**README 与 CHANGELOG 中标为“真机”“实测”“对局”的听感/测试记录都是上游在 PJZ110 上的历史结果**；PKR110 适配已做构建、静态校验与离线模拟测试，**尚未在真机上刷入、试听或跑游戏对局**，不要把上游 PJZ110 的真机结论当作 PKR110 的实测结论。
 
-> **免责声明与版权说明**：本仓库 Git 源码树包含原创的补丁代码、脚本、测试工具与文档，以及 `module/hrir/` 下的第三方头部模型数据（SADIE II：Apache 2.0；FABIAN：CC BY-NC-SA 4.0，仅限非商业使用，详见 [`module/hrir/NOTICE.txt`](module/hrir/NOTICE.txt)）；**不包含**签名私钥、OEM 系统库及 OPLUS 原厂空间音频数据（头部模型在手机上以原厂文件为底拼接）。科比原模块底包另附于 [upstream-base Release](https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/tag/upstream-base) 供本地复现构建使用，版权归原作者及杜比/OEM 厂商所有。
+**在线更新**：本分支保留 `updateJson`、`tools/update_json.py`、CI dry-run 和 Release 步骤。`module.prop` 预设发布地址为 `https://github.com/Andrea-lyz/dolby-pkr110-fix/releases/latest/download/update.json`；如果实际发布仓库名不同，发版前把 `module.prop` 里的仓库名改成实际地址（`tools/update_json.py` 会给出警告）。该公开仓库目前尚未发布 PKR 包，因此 KernelSU 管理器不会因此自动提示本分支更新；未发布前手动刷入不受影响（详见 [在线更新](#在线更新kernelsu-updatejson)）。
+
+> **免责声明与版权说明**：本仓库 Git 源码树包含补丁代码、脚本、测试工具与文档，以及 `module/hrir/` 下的第三方头部模型数据（SADIE II：Apache 2.0；FABIAN：CC BY-NC-SA 4.0，仅限非商业使用，详见 [`module/hrir/NOTICE.txt`](module/hrir/NOTICE.txt)）；**不包含**签名私钥、OEM 系统库及 OPLUS 原厂空间音频数据（头部模型在手机上以原厂文件为底拼接）。PKR110 构建用的 `BASE.zip` 底包及两个原厂播放器库同样不进仓库，需自行从目标机系统提取并核对 `build.py` 的 SHA-256；上游 PJZ110 的底包与 PKR110 不通用。
 
 ---
 
 ## 和官方杜比机相比
 
-以一加 11（PHB110，原生杜比）为参照，在 PJZ110 上用耳机听全景声：
+上游以一加 11（PHB110，原生杜比）为参照，在 PJZ110 上用耳机听全景声，得到下面的结论；PKR110 适配沿用同一套代码与思路，但**尚未在 PKR110 真机上试听确认**：
 
-| 项目 | 官方杜比机（一加 11） | 本模块（PJZ110） |
+| 项目 | 官方杜比机（一加 11） | 本模块（PKR110 适配） |
 |---|---|---|
 | AC4 有对象（A-JOC） | 只解成双声道 | **解成 7.1.4** 交给手机空间音频按位置渲染，转头有效 |
 | AC4 IMS（QQ音乐、Amazon Music） | 识别，可转头 | 默认原样送出杜比做好的双耳声；可改为交给空间音频（转头有效），另有 IMS 调音 |
-| E-AC3 JOC（DD+ 全景声，Tidal） | 没对比 | 对象按位置渲染成 7.1.4 进空间音频，转头有效（声道检查片实测：四个顶部声道各自单独出声；Tidal 在线全景声曲目实测同样如此） |
+| E-AC3 JOC（DD+ 全景声，Tidal） | 没对比 | 对象按位置渲染成 7.1.4 进空间音频，转头有效（上游 PJZ110 声道检查片与 Tidal 在线曲目实测） |
 | 双声道 E-AC3 | 没对比 | 只有解码器一层虚拟环绕，不与空间音频叠加 |
 | 游戏全景声（三角洲行动） | 杜比游戏音效（GameDAP）渲染成双声道 | 同一条官方链路（`ATMOS_GAME=3`） |
 | 耳机空间音频头部模型 | 固定 | 可换 SADIE II KU100 / KEMAR、FABIAN |
 | 播放器申请直通（椒盐 Direct PCM 等） | 没对比 | 配合 [ColorOS 音乐增强](https://github.com/Andrea-lyz/ColorOS-Audio-Policy-Patcher-Enhancer) 模块，88.2 kHz 起直通（系统原本 96 kHz 起） |
 
-- **结论**：除下面列出的没测项外，体验与官方持平；**AC4 全景声出 7.1.4 超过官方**，已到当前音频栈的上限（空间音频最多接 7.1.4，到不了 9.1.6）。
+- **上游结论**：在 PJZ110 上，除下面列出的没测项外，体验与官方持平；**AC4 全景声出 7.1.4 超过官方**，已到当前音频栈的上限（空间音频最多接 7.1.4，到不了 9.1.6）。PKR110 是否达到同样听感还需真机验收。
 - AC4 的 7.1.4 由模块自带的渲染器生成：杜比解码核心不能改，只能在外层取出对象和位置元数据自己渲染，这是唯一可行的做法；E-AC3 JOC 用的是杜比解码器自己的渲染。
 - 系统原本把低于 96 kHz 的直通改走混音、转成 48 kHz；把门槛放到 88.2 kHz 的功能在 [ColorOS 音乐增强](https://github.com/Andrea-lyz/ColorOS-Audio-Policy-Patcher-Enhancer) 模块里（见 [88.2 kHz 直通](#882-khz-直通)）。
-- Tidal 实测（1.5.3，蓝牙耳机）：全景声曲目由 `c2.dolby.eac3.decoder`（E-AC3 JOC）解码，送出 12 声道 `0002D63F`（7.1.4）进空间音频线程，头部追踪 `RELATIVE_WORLD`，`Underruns = 0`；普通曲目是 FLAC 双声道，走系统 FLAC 解码器。在线流读不到文件头，通知里的码率显示“读不到”。
+- Tidal 实测（上游 PJZ110，1.5.3，蓝牙耳机）：全景声曲目由 `c2.dolby.eac3.decoder`（E-AC3 JOC）解码，送出 12 声道 `0002D63F`（7.1.4）进空间音频线程，头部追踪 `RELATIVE_WORLD`，`Underruns = 0`；普通曲目是 FLAC 双声道，走系统 FLAC 解码器。在线流读不到文件头，通知里的码率显示“读不到”。
 - 没测过：有线（USB-C）耳机；QQ音乐里 AC4 播放中换声道；流媒体视频应用（Netflix、Disney+ 等）是否下发全景声音轨。
-- 作为 KernelSU 模块自行适配，实测覆盖的机型和耳机有限，但各项都能按自己的耳机和喜好调（头部模型、IMS 调音、游戏档位等，见 `module/config.conf` 和杜比 App「高级」页）。
+- 上游实测覆盖的机型和耳机有限；各项可按自己的耳机和喜好调（头部模型、IMS 调音、游戏档位等，见 `module/config.conf` 和杜比 App「高级」页）。
 
 ---
 
@@ -58,7 +60,7 @@
    - 崩溃自动存档（`crash.sh`、`codeclog.sh`）。
 5. **杜比 App 修复与实时音频信息通知**（`app/src/`、`app/helper/audioinfo.c`）
    - 修复切场景与“按设备记忆音效”把未修改项覆盖为“关”、破坏场景出厂调音的问题。
-   - 新增“通知显示音频信息”（蓝牙编码、解码器、声道、位深、采样率、音量、混音/直通、空间音频/杜比/OPLUS 音效状态及当前音效场景，并写明每一步有没有补零、丢位、重采样，见 [通知显示音频信息](#通知显示音频信息)）：原生编号 / 解码器名单 / 活跃拆轨 / 在动文件几份证据由同一条合成路径产出，通知与 App 显示一致；只归因证据明确的解码器与独占系统播放器的应用，避免把资源列表顺序或已停用的解码器当成当前音源，也不显示别的应用暂停着的歌。
+    - 提供“通知显示音频信息”（蓝牙编码、解码器、声道、位深、采样率、音量、混音/直通、空间音频/杜比/OPLUS 音效状态及当前音效场景；1.6.0 起将位深补零/丢位、采样率重采样和音效处理路径写得更清楚，见 [通知显示音频信息](#通知显示音频信息)）：原生编号 / 解码器名单 / 活跃拆轨 / 在动文件几份证据由同一条合成路径产出，通知与 App 显示一致；只归因证据明确的解码器与独占系统播放器的应用，避免把资源列表顺序或已停用的解码器当成当前音源，也不显示别的应用暂停着的歌。
    - 子类型只在证据确凿时报：AC4 IMS 限 dac4 里 v2 + 带编号 + 立体声 + 预虚拟化（常配同编号 v1 立体声兜底），AC4 A-JOC 取 `b_ajoc` 且对象数全篇无矛盾才报数，E-AC3 JOC 由 dec3 扩展标记或原生编号 `0x0a000001` 认定；按 ISO-BMFF 结构走进 `stsd` 的 `ac-4`/`ec-3` 条目读配置，结构截断、版本混杂、条目歧义或加密（`enca`）一律回落通用 AC4/E-AC3，通用杜比解码器只按证据加细、具体子格式绝不降级。读不到文件头时（如 Amazon 的加密在线流、应用把歌复制到私有目录再播），改看解码器自己的证据：杜比解码核心每解一帧都会报告输入节目的类型（对象内容 / IMS / 普通声道），模块只改原厂外层的一条指令（`build.py` 的 `AC4_KIND_LOG`），让它在每个解码器的第一帧、以及中途换了类型时把这个值打进日志，后台小程序读到后回给 App；当前应用用的是唯一在解码的杜比 AC4 解码器时，就按它显示 AC4 IMS / AC4 A-JOC（没有文件头就没有对象数）/ AC4，扬声器和耳机都一样，文件头和它对不上时以解码器为准。只有旧的解码库不报类型时，才退回“第一帧没有对象”的推断，并在通知的解码器行注明「推断」。`AC4_IMS=1` 时声道行显示 `2 → 7.1.4 → 空间音频 → 2`。
    - 系统播放器正在读哪个文件按实际读取位置判断：有的音乐应用（如欢太音乐）会一直开着前几首歌的文件，不再因此读错文件头、把 AC4 A-JOC / E-AC3 JOC 写成通用 AC4 / E-AC3。FLAC 由系统解析后以 `audio/raw` 交给 `c2.android.raw.decoder`，显示为 FLAC 而不是 PCM。
    - 参考：[audio-hal-enums.h](https://android.googlesource.com/platform/system/media/+/refs/heads/main/audio/include/system/audio-hal-enums.h)、[ResourceManagerService.cpp](https://android.googlesource.com/platform/frameworks/av/+/refs/heads/main/services/mediaresourcemanager/ResourceManagerService.cpp)、[AC4Parser.cpp](https://android.googlesource.com/platform/frameworks/av/+/refs/heads/main/media/module/extractors/mp4/AC4Parser.cpp)、[Dolby AC-4 IMS](https://ott.dolby.com/OnDelKits/AC-4/Dolby_AC-4_Online_Delivery_Kit_1.5/Documentation/Specs/AC4_DASH/help_files/topics/ac4_dash_c_signal_IMS.html)、[DDP Atmos ISOBMFF](https://ott.dolby.com/OnDelKits/DDP/Dolby_Digital_Plus_Online_Delivery_Kit_v1.5/Documentation/Playback/SDM/help_files/topics/c_id_ddp_atmos_isobmff_2.html)。
@@ -74,8 +76,8 @@
    - 把手机自带空间音频房间模型里的直达声 HRIR（250 个方向）换成 [SADIE II](https://www.york.ac.uk/sadie-project/database.html)（University of York，Apache 2.0，doi:10.3390/app8112029）的 KU100（D1）、KEMAR（D2），或 TU Berlin 的 [FABIAN](https://doi.org/10.14279/depositonce-5718)（CC BY-NC-SA 4.0，仅限非商业使用）实测数据，早期反射与混响仍是原厂；默认 D2，转头时声像变化更平滑（相邻 5° 频谱跳变中位数由 3.17 dB 降到 1.32 dB）。
    - 仓库只含上述数据（出处与许可见 `module/hrir/NOTICE.txt`），手机上以原厂文件为底拼接并校验；通过 NoMount 路径规则生效，不改系统文件、不挂载。`config.conf` 的 `HRIR`（`0` 原厂 / `1` D1 / `2` D2 / `3` FABIAN）或杜比 App「高级」页切换，**换完断开再连上耳机生效**。
 8. **游戏杜比全景声（三角洲行动等）**（详见下方 [游戏杜比全景声](#游戏杜比全景声)）（`module/atmosgame.sh`、`patch/hook_gdp.c`）
-   - 三角洲行动等用 Wwise 杜比插件的游戏，要系统能建 5.1.2 播放器才开「杜比全景声」；PJZ110 上被 OPLUS 在 `libwilhelm.so` 里加的检查拦下（音效类型是 `audiox` 就拒绝）。
-   - 默认走**官方做法**（`ATMOS_GAME=3`），和一加 11 等原生杜比机一致：游戏的 5.1.2 由杜比游戏音效 `DAP_game` 在 AudioFlinger 混音时渲染成双声道。模块补齐了游戏音效、它的 AIDL 外壳（补成 8 进 2 出）、一加 11 的 `libgameextimpl.so`，并改掉 AudioFlinger 里“音效类型是 dolby 才用游戏音效”的判断。真机对局实测：方位清楚、0 次欠载。
+   - 三角洲行动等用 Wwise 杜比插件的游戏，要系统能建 5.1.2 播放器才开「杜比全景声」；上游在 PJZ110 上发现被 OPLUS 在 `libwilhelm.so` 里加的检查拦下（音效类型是 `audiox` 就拒绝）。
+   - 默认走**官方做法**（`ATMOS_GAME=3`），和一加 11 等原生杜比机一致：游戏的 5.1.2 由杜比游戏音效 `DAP_game` 在 AudioFlinger 混音时渲染成双声道。模块补齐了游戏音效、它的 AIDL 外壳（补成 8 进 2 出）、一加 11 的 `libgameextimpl.so`，并改掉 AudioFlinger 里“音效类型是 dolby 才用游戏音效”的判断。上游在 PJZ110 真机对局实测方位清楚、0 次欠载；PKR110 只做了原厂库哈希与补丁点离线核对。
    - 也可选交给手机自带空间音频渲染（`1`，可转头）或只打开不渲染（`2`）。全部开机时以原厂文件为底改字节、校验后用 NoMount 规则替换，不改系统文件，不碰游戏进程。
 
 完整技术演进与真机测试记录见 [CHANGELOG.md](CHANGELOG.md)。
@@ -158,7 +160,7 @@ audioinfo（抽象 socket，只认杜比 App 的 uid） ── spatial_bridge �
 | `2`（默认） | KEMAR | SADIE II D2（KEMAR） | 成年人平均体型，带躯干，最通用；转头最平滑 | 1.32 dB | Apache 2.0 |
 | `3` | FABIAN | TU Berlin FABIAN（头正对躯干） | 真人头型取模，带躯干；上下方向感更像真人，8 kHz 附近稍暗 | 1.95 dB | CC BY-NC-SA 4.0（仅限非商业） |
 
-真机试听（PJZ110 · 蓝牙耳机）：静听时几档差别很小；差别主要在**转头**——相邻方向衔接越顺，声像越"钉"在原位。
+上游真机试听（PJZ110 · 蓝牙耳机）：静听时几档差别很小；差别主要在**转头**——相邻方向衔接越顺，声像越"钉"在原位。
 
 ### 使用
 
@@ -216,14 +218,14 @@ python3 tools/spatializer/sofa2room.py stock_room.bin 你的.sofa out.bin [扩�
 
 ### 原理
 
-游戏里的杜比插件（`libDolbyAtmosRenderer.so`）用 OpenSL ES 建一个 8 声道、48 kHz、float、5.1.2（`0xC003F`）的播放器，建得出来才开全景声。PJZ110 上有四道关：
+游戏里的杜比插件（`libDolbyAtmosRenderer.so`）用 OpenSL ES 建一个 8 声道、48 kHz、float、5.1.2（`0xC003F`）的播放器，建得出来才开全景声。上游在 PJZ110 上定位到四道关，PKR110 适配沿用同一套检查：
 
 | 关卡 | 原因 | 档位 3 的做法 |
 |---|---|---|
 | ① `libwilhelm.so` 的 `checkAtmosGameSupport` | `ro.oplus.audio.effect.type` 含 `audiox`（本机 `audiox_merge`）就拒绝；否则问 `libgameextimpl.so` | `0x21600` 一条 `cbnz` 改成 `b`：跳过 `audiox` 判断，照官方流程交给 `libgameextimpl.so` |
 | ② 本机没有 `libgameextimpl.so` | ColorOS 只给原生杜比机带 | 挂上一加 11（PHB110）的原厂 `/system_ext/lib64/libgameextimpl.so`（接口偏移与本机一致）。它看系统里注册了 `DAP_game` 就说支持，并在混音时建游戏音效 |
-| ③ 系统没有杜比游戏音效 | 只带了普通杜比音效 | 模块带上 `libswgamedap.so`（放成 `/vendor/lib64/soundfx/libswgdp.so`）和它要的 `libspatializerparamstorage.so`，在 `/odm/etc/audio_effects_config.xml` 登记 `gamedap`（uuid `3783c334-…`，type `12ea851f-…`）。PJZ110 的音效 HAL 是 AIDL，所以由杜比音效的 AIDL 外壳 `libswdapaidl.so` 改出一份 `libswgdpaidl.so`（三处同长字符串 + `patch/hook_gdp.c`） |
-| ④ AudioFlinger 不让用游戏音效 | `PlaybackThread` 构造时读 `ro.oplus.audio.effect.type`，等于 `dolby` 才置位（对象 `+0x43fc`） | 不改属性（音频策略、音效中心也在读），把 `libaudioflinger.so` 读这一位的三处 `b.ne` 改成 `nop`（`0x14a464`、`0x14d0cc`、`0x151cbc`） |
+| ③ 系统没有杜比游戏音效 | 只带了普通杜比音效 | 模块带上 `libswgamedap.so`（放成 `/vendor/lib64/soundfx/libswgdp.so`）和它要的 `libspatializerparamstorage.so`，在 `/odm/etc/audio_effects_config.xml` 登记 `gamedap`（uuid `3783c334-…`，type `12ea851f-…`）。本模块目标机的音效 HAL 是 AIDL，所以由杜比音效的 AIDL 外壳 `libswdapaidl.so` 改出一份 `libswgdpaidl.so`（三处同长字符串 + `patch/hook_gdp.c`） |
+| ④ AudioFlinger 不让用游戏音效 | `PlaybackThread` 构造时读 `ro.oplus.audio.effect.type`，等于 `dolby` 才置位（对象 `+0x43fc`） | 不改属性（音频策略、音效中心也在读），把 `libaudioflinger.so` 读这一位的三处 `b.ne` 改成 `nop`（PKR110：`0x1484a4`、`0x14b10c`、`0x14fcfc`，十进制 `1344676`、`1356044`、`1375484`） |
 
 **8 进 2 出外壳补丁**（`patch/hook_gdp.c`）：原外壳只会“进几个声道出几个声道”——配置杜比库时输出照抄输入，处理量取输入、输出两边可用量的较小值，5.1.2 进、双声道出时只处理四分之一，音轨卡住。补丁三处：
 
@@ -247,7 +249,7 @@ python3 tools/spatializer/sofa2room.py stock_room.bin 你的.sofa out.bin [扩�
 | 没通过：AudioFlinger 没交给杜比游戏音效 | ④ | `libaudioflinger` 判断没改上 |
 | 没通过：杜比游戏音效没按 5.1.2 进、双声道出建起来 | ③ 外壳 | 外壳补丁不对 |
 
-想手动再跑一次：`su -c 'sh /data/adb/modules/dolby_pjz110_fix/atmoscheck.sh'`。
+想手动再跑一次：`su -c 'sh /data/adb/modules/dolby_pkr110_fix/atmoscheck.sh'`。
 
 **自检通过、游戏里仍打不开**：冷启动游戏进到大厅后运行 `su -c 'logcat -d | grep -iE "gameext|DA4MG|Atmos"'`。正常时游戏进程会依次打出 `loadExtlib: successed to dlopen lib: libgameextimpl.so`、`GameExtImpl: … Found effect "DAP_game"`、`Device can support 5.1.2 Atmos Game`；如果只有 `Do not support Atmos game content` 和 `Device does not support Atmos Game`、一条 `GameExtImpl` 都没有，说明游戏看不到模块——几乎都是在 NoMount 里排除了游戏。
 
@@ -255,7 +257,7 @@ python3 tools/spatializer/sofa2room.py stock_room.bin 你的.sofa out.bin [扩�
 
 ```bash
 # 状态：atmosgame <设置> <现在>，两个数字相同即生效
-adb shell su -c 'sh /data/adb/modules/dolby_pjz110_fix/atmosgame.sh status'
+adb shell su -c 'sh /data/adb/modules/dolby_pkr110_fix/atmosgame.sh status'
 # 进对局后应看到：找到 DAP_game、建出游戏音效、5.1.2 进双声道出
 adb logcat -d | grep -E 'isSupportAtmosGame|Atmos Game|GAMEEXT|DlbDapBufferAdapter: configure|DlbGameDap2Process: process'
 # 5.1.2 音轨（000C003F，用途 e=游戏）在混音线程上，Underruns 为 0
@@ -265,6 +267,21 @@ adb shell dumpsys media.audio_flinger | grep -E 'Output thread|000C003F'
 想听声音：`tests/slprobe/slprobe.c` 按游戏同样的参数建 OpenSL ES 播放器，可在任一声道放提示音（NDK 编译后推到 `/data/local/tmp`，`slprobe [秒数] [声道 0-7]`）。
 
 游戏只在有声音经过全景声通道时才往这条音轨送数据，安静时 AudioFlinger 会报 `playing mute data`，属正常。
+
+---
+
+## 88.2 kHz 直通
+
+1.6.0 起不在本模块里，搬到了 [ColorOS 音乐增强](https://github.com/Andrea-lyz/ColorOS-Audio-Policy-Patcher-Enhancer)（原“Salt Music音频增强”，4.0.0 起）。它和杜比无关，本模块不再改音频策略库；原理、自检和适配新系统的方法都在那边的 README。
+
+| 你装的 | 88.2 kHz 的歌 |
+|---|---|
+| 本模块 1.6.0 + ColorOS 音乐增强 4.0.0 | 直通，另有音量补偿、按播放器设置（Tidal 也能直通） |
+| 只有本模块 1.6.0 | 系统原样：转成 48 kHz 走混音，96 kHz 起才直通 |
+| 本模块 1.5.6 + ColorOS 音乐增强 4.0.0 | 由 1.5.6 提供直通，不冲突，但没有音量补偿和按播放器设置 |
+
+- **想继续用直通**：先装 ColorOS 音乐增强，再更新本模块，然后重启一次。它第一次安装时会沿用本模块 `config.conf` 里的 `DIRECT_88K` 设置。
+- 直通的声音不经过杜比音效和手机自带音效；想要杜比的播放器在增强模块里选“默认”。
 
 ---
 
@@ -280,21 +297,6 @@ adb shell dumpsys media.audio_flinger | grep -E 'Output thread|000C003F'
 | 采样率 | 有没有被混音重采样；这台手机的扬声器硬件固定 48 kHz，也会写出来 |
 | 音量 | 播放器自己调的和系统音量，各是多少 dB |
 | 处理 | 混音 / 直通 / 硬件解码，杜比、空间音频、OPLUS 音效有没有真的在作用 |
-
----
-
-## 88.2 kHz 直通
-
-1.6.0 起不在本模块里，搬到了 [ColorOS 音乐增强](https://github.com/Andrea-lyz/ColorOS-Audio-Policy-Patcher-Enhancer)（原“Salt Music音频增强”，4.0.0 起）。它和杜比无关，本模块不再改音频策略库；原理、自检和适配新系统的方法都在那边的 README。
-
-| 你装的 | 88.2 kHz 的歌 |
-|---|---|
-| 本模块 1.6.0 + ColorOS 音乐增强 4.0.0 | 直通，另有音量补偿、按播放器设置（Tidal 也能直通） |
-| 只有本模块 1.6.0 | 系统原样：转成 48 kHz 走混音，96 kHz 起才直通 |
-| 本模块 1.5.6 + ColorOS 音乐增强 4.0.0 | 由 1.5.6 提供直通，不冲突，但没有音量补偿和按播放器设置 |
-
-- **想继续用直通**：先装 ColorOS 音乐增强，再更新本模块，然后重启一次。它第一次安装时会沿用本模块 `config.conf` 里的 `DIRECT_88K` 设置。
-- 直通的声音不经过杜比音效和手机自带音效，想要杜比的播放器在那边选“默认”。
 
 ---
 
@@ -336,23 +338,25 @@ python3 tests/run_java.py
 
 | 路径 | 说明 | SHA-256 |
 |---|---|---|
-| `一加13官方c17103杜比全景+解码器_KSU_1.zip` | 科比原模块安装包（[Releases 下载](https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/download/upstream-base/op13_c17103_dolby_ksu_orig.zip)） | `6a3af66bb7e6a013d1feb50f9495186587e403e641ee98c4b7daa06c6b6eb86d` |
-| `stock/liboplusmediaplayerservice.so` | PJZ110 原系统 `/system_ext/lib64` 库（仅校验，不进包） | `a5ecaec1d3215f08ed62989806ba81c3562b504f6b359fb8d82ee31a0f67ac1c` |
-| `stock/libmediaplayerservice.so` | PJZ110 原系统 `/system/lib64` 库（仅校验，不进包） | `d451f3702175cbc4ca218b00e54042cedbacaf7860437900fbc2ca7659d3bcc0` |
+| `BASE.zip` | PKR110 17.0.0.102 原厂杜比底包（**不在本仓库**，需按来源自行准备） | `af1e8e1fede45f7fde46b6defd518eeb7fc0462110e6dacd93632af2c5d85099` |
+| `stock/liboplusmediaplayerservice.so` | PKR110 原系统 `/system_ext/lib64` 库（仅校验，不进包） | `344fe6e027313a10af052f9861c7e1195756067548e17608028039bb2ba8bdda` |
+| `stock/libmediaplayerservice.so` | PKR110 原系统 `/system/lib64` 库（仅校验，不进包） | `87d30ae8ca03db0f11d710c961430a311c6f07d1255d1b57d862fe3feefc8b6b` |
 | `stock/gamedap/libswgamedap.so` | 杜比游戏音效核心，取自 [hardware_dolby_OP13](https://github.com/Andrea-lyz/hardware_dolby_OP13) `proprietary/vendor/lib64/soundfx/` | `fc13739ce7a61e811d64e7f3c600456605e42e3cebfab64d5a4ab8679cb34302` |
 | `stock/gamedap/libspatializerparamstorage.so` | 同上 `proprietary/vendor/lib64/` | `6b839d1793930fed6da6a36c163be1f0e1b24322105af7ae73526c508c4d9b88` |
 | `stock/gamedap/libgameextimpl.so` | 一加 11（PHB110）原系统 `/system_ext/lib64` 库 | `31a368f979d6b36df3241ada2acb27f74bf3a8926910250a948eb34db175754c` |
 
 ```bash
-# 下载科比原模块底包到仓库根目录
-curl -fL -o "一加13官方c17103杜比全景+解码器_KSU_1.zip" \
-  https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/download/upstream-base/op13_c17103_dolby_ksu_orig.zip
+# 先把 PKR110 底包放到仓库根目录的 BASE.zip（哈希见上表），
+# 并把 PKR110 原厂库放到 stock/、stock/gamedap/ 对应路径。
+# 上游 PJZ110 底包与 PKR110 不通用，不能拿上游的底包代替。
 
 python3 build_app.py          # 生成 app/out/（首次会生成本地签名或使用 KEYSTORE_PATH）
-python3 build.py              # 生成 dist/dolby_pjz110_fix-1.6.1.zip
-python3 patch/run_hook_ac4.py # AC-4 补丁逐条指令仿真（1555 项，100% 指令覆盖）
-bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（197 项）
+python3 build.py              # 生成 dist/dolby_pkr110_fix-1.6.1.zip
+python3 patch/run_hook_ac4.py # AC-4 补丁逐条指令仿真（1555 项，100% 指令覆盖；需 NDK_BIN）
+bash tests/simulate.sh        # 全套模拟刷机与开机保护测试
 ```
+
+> 说明：`tests/test_audioinfo.py` 默认带 ASan/UBSan；在 proot 等无法启动 ASan 的容器里可用 `AUDIOINFO_NO_ASAN=1 python3 tests/test_audioinfo.py app/helper/audioinfo.c` 跑全部功能断言。
 
 ---
 
@@ -360,23 +364,23 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（197 �
 
 推送 `v*` 标签（如 `git tag v1.6.1 && git push origin v1.6.1`）或在 Actions 页面手动触发 **Release** 即可自动创建 GitHub Release 并附带 `CHANGELOG.md` 对应章节和 `SHA256SUMS.txt`（打出完整模块包时还会附上在线更新用的 `update.json`、`changelog.md`，见下方 [在线更新](#在线更新kernelsu-updatejson)）：
 
-- **默认模式（不配 Secrets）**：自动验证全部开源补丁与单测，并发布 `dolby-pjz110-fix-patches-<tag>.tar.gz`；完整模块包可手动附到 Release 页面。
-- **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,555 + 197 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
+- **默认模式（不配 Secrets）**：自动验证开源补丁与单测（并 dry-run 在线更新 JSON），并发布 `dolby-pkr110-fix-patches-<tag>.tar.gz`；完整模块包可手动附到 Release 页面。
+- **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完离线测试并发布完整 `dolby_pkr110_fix-<version>.zip`：
   - **推荐（私有资产仓库）**：
-    - `ASSETS_TOKEN`：仅对私有资产仓（默认 `<owner>/<repo>-assets`、标签 `base-v1`）有 `Contents: Read-only` 权限的 Fine-grained PAT。该 Release 需含 `orig_dolby_ksu.zip`、`liboplusmediaplayerservice.so`、`libmediaplayerservice.so`，以及游戏杜比的 `libswgamedap.so`、`libspatializerparamstorage.so`、`libgameextimpl.so`（同名平铺上传）
+    - `ASSETS_TOKEN`：仅对私有资产仓（默认 `<owner>/<repo>-assets`、标签 `base-v1`）有 `Contents: Read-only` 权限的 Fine-grained PAT。该 Release 需含 **PKR110** 的 `orig_dolby_ksu.zip`（会被复制为 `BASE.zip`）、`liboplusmediaplayerservice.so`、`libmediaplayerservice.so`，以及游戏杜比的 `libswgamedap.so`、`libspatializerparamstorage.so`、`libgameextimpl.so`（同名平铺上传）
     - `APK_KEYSTORE_B64`：`base64` 编码的 PKCS12 签名密钥库（可选配 `APK_KEYSTORE_PASS` / `APK_KEY_ALIAS`）
     - `ASSETS_REPO` / `ASSETS_TAG`（可选）：覆盖默认私有资产仓库名和 Release 标签
   - **备选（外部直链）**：也可改为提供 `ORIG_ZIP_URL`、`STOCK_PLAYER_URL`、`STOCK_NUPLAYER_URL`（及可选 `ASSETS_AUTH_HEADER` / `PATCHED_APK_URL`）；此方式目前不下载游戏杜比的三个文件，需自行在 `release.yml` 补上，否则 `build.py` 会因缺文件失败
 
 ### 在线更新（KernelSU updateJson）
 
-- `module/module.prop` 里写着 `updateJson=https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/latest/download/update.json`。KernelSU（Magisk、APatch 同理）按这个地址取**最新 Release**（不含预发布和草稿）里的 `update.json`，`versionCode` 比手机上装的大就提示更新。
+- `module/module.prop` 预设 `updateJson=https://github.com/Andrea-lyz/dolby-pkr110-fix/releases/latest/download/update.json`。KernelSU（Magisk、APatch 同理）按这个地址取**最新 Release**（不含预发布和草稿）里的 `update.json`，`versionCode` 比手机上装的大就提示更新。若实际仓库不是这个名字，必须把 `module.prop` 和 CI 的仓库地址改成实际仓库后再发版。
 - 发版时 `release.yml` 调 `tools/update_json.py` 生成两个附件，和模块包一起传到这个 Release：
   - `changelog.md`：`CHANGELOG.md` 里 `## <版本>` 那一节，管理器里显示的更新说明就是它，Release 正文也用它（后面再附 SHA-256）。
-  - `update.json`：`version` / `versionCode` 取自 `module.prop`，`zipUrl` 和 `changelog` 指向这个标签下的 `dolby_pjz110_fix-<version>.zip` 和 `changelog.md`。**只有打出完整模块包时才生成**；没配私有资产 Secrets 的发版不带它，管理器取不到就不提示。
+  - `update.json`：`version` / `versionCode` 取自 `module.prop`，`zipUrl` 和 `changelog` 指向这个标签下的 `dolby_pkr110_fix-<version>.zip` 和 `changelog.md`。**只有打出完整模块包时才生成**；没配私有资产 Secrets 的发版不带它，管理器取不到就不提示。
 - 所以每次发版：`versionCode` 必须加大，`CHANGELOG.md` 要有对应版本的一节，标签用 `v<version>`（对不上时脚本给警告）。
-- 本地预览：`python3 tools/update_json.py Andrea-lyz/dolby-pjz110-fix v<version> <目录>`（目录里有对应的模块包才会生成 `update.json`）。
-- 已装 1.5.5 及更早版本的手机没有 `updateJson`，要先手动刷一次带它的版本。管理器从 GitHub 下载，网络连不上 GitHub 时照旧手动下载刷入。
+- 本地预览：`python3 tools/update_json.py Andrea-lyz/dolby-pkr110-fix v<version> <目录>`（目录里有对应的模块包才会生成 `update.json`）。
+- 已装没有 `updateJson` 的旧 PKR 适配版时，要先手动刷一次带它的新版（当前为 1.6.1）。管理器从 GitHub 下载，网络连不上 GitHub 时照旧手动下载刷入。
 
 ---
 
@@ -387,7 +391,7 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（197 �
 ### 快速方式：交给 AI 只读手机自动适配（推荐）
 
 **准备条件**：
-1. 电脑已克隆本仓库，并准备好底包 `一加13官方c17103杜比全景+解码器_KSU_1.zip`（或你要移植的同系列杜比底包）、`adb`、Python 3、JDK 21 与 Android NDK 29。
+1. 电脑已克隆本仓库，并准备好 PKR110 底包 `BASE.zip`（或你要移植的同系列杜比底包）、`adb`、Python 3、JDK 21 与 Android NDK 29。
 2. 手机已开启 USB 调试连上电脑，且已获取 Root 权限（KernelSU / APatch / Magisk）。
 3. 用任意支持终端工具的 AI 编程助手打开本仓库目录，**完整复制下方提示词发给 AI**（全程先只读采集，未经你确认不会修改手机或刷入任何文件）：
 
@@ -440,7 +444,7 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（197 �
 测试全绿后告诉我生成好的 `dist/*.zip` 路径、SHA-256、具体改动清单以及刷入后的真机验收步骤；未经我明确同意不要执行刷入或重启。
 ```
 
-### 场景一：同一机型系统 OTA 小更新（PJZ110 / ColorOS 17）
+### 场景一：同一机型系统 OTA 小更新（PKR110 / ColorOS 17）
 
 若仅升级了系统小版本（指纹变化，杜比库本身不变）：
 
@@ -452,16 +456,16 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（197 �
 2. **检查两个系统播放器库是否变动**：
    - 从新系统提取 `/system_ext/lib64/liboplusmediaplayerservice.so` 与 `/system/lib64/libmediaplayerservice.so` 放入 `stock/`。
    - `liboplusmediaplayerservice.so` 若 SHA-256 变化，用 `llvm-objdump` 重新定位 `build.py` 中的 `PLAYER_FIX`（2 处 `cbz` 跳转），更新 `PLAYER_SHA`。
-   - `libmediaplayerservice.so` 各系统版本并存：新版本存成 `stock/libmediaplayerservice-<系统版本>.so`，在 `build.py` 的 `NUPLAYER` 表里加一行（校验值、代码段位置、代码段末尾空白处、`NuPlayer::instantiateDecoder` 里 `ldrb w8, [x27, #0x241]` 的地址），并把同名文件传到 CI 私有资源包。补丁代码 `nuplayer.S` 不用重编：`build.py` 会逐版核对空白处全 0、补丁里的 `bl` 落在该版的 `property_get_int32`、调用处在 `instantiateDecoder` 里；生成 `nuplayer-<系统版本>.tsv`，`player.sh` 按手机上这个库的校验值选表。
-   - 例：17.0.1.202 → 17.0.2.300，`instantiateDecoder` 逐条指令相同，整体后移 0x11d8；代码段 `0x7b000` → `0x7c000`，调用处 `0xd62d8` → `0xd74b0`，补丁放在 `0x17e580` → `0x17f760`。
+   - 当前代码只登记 PKR110 `17.0.0.102` 这一版：`build.py` 的 `NUPLAYER_SHA=87d30ae8…`、代码段 `0x7b000`、补丁位置 `NUPLAYER_AT=0x7c174`、调用处 `NUPLAYER_CALL=(0xd6170, "68074939")`、`NUPLAYER_PROP=0x17c4a8`。系统更新导致这个库变化后，把新库放到 `stock/libmediaplayerservice.so`，用 NDK `llvm-objdump` 重新定位这四项并同步 `build.py`（`NUPLAYER_CODE_SHA` 只在补丁代码变化时更新）。
+   - `build.py` 会核对：目标位置在 `.text` 且全为 0、调用处在 `NuPlayer::instantiateDecoder` 里、补丁内唯一的 `bl` 落在该版 `property_get_int32` 的 PLT；不匹配就直接报错，不会生成错误补丁。
    - 注：若暂未适配这两个库，模块安装与开机时会自动跳过系统播放器补丁，不影响杜比音效与 AC-4 7.1.4 解码。
 3. **检查空间音频房间模型是否变动**：
    - 对比 `/odm/etc/spatializer/SPAT_AUDIOX_ROOMMODEL_MUSIC.bin` 的 SHA-256 与 `module/hrir.sh` 的 `STOCK_SHA`。
    - 变了时头部模型会自动保持原厂（不报错）；要继续用预置，先确认文件大小仍为 429,420 字节、`0x10008` 处头部仍为 `(250, 1, 256, 1)`，再用 `sofa2room.py` 以新原厂文件重新生成，更新 `STOCK_SHA` 与各档 `OUT_SHA<n>`（`.hrir` 数据本身不用变）。
 4. **检查游戏杜比全景声用到的两个系统库是否变动**（`module/atmosgame.sh`）：
-   - 对比 `/system/lib64/libwilhelm.so` 与 `STOCK_SHA`、`/system/lib64/libaudioflinger.so` 与各 `AF_STOCK_<n>`。都对不上时开机日志记 `ATMOS_GAME 3 fail …和适配的版本不同`，游戏全景声不开，其他功能照常。
+   - 对比 `/system/lib64/libwilhelm.so` 与 `STOCK_SHA`、`/system/lib64/libaudioflinger.so` 与 `AF_STOCK`。都对不上时开机日志记 `ATMOS_GAME 3 fail …和适配的版本不同`，游戏全景声不开，其他功能照常。
    - 要继续用：`libwilhelm.so` 里按字符串 `audiox` / `dirac` 和 `libgameextimpl.so` 找到初始化函数里 `strstr` 之后的 `cbnz`（当前 `0x21600`），改成直接 `b` 到 `dlopen` 那一段；档位 1/2 还要找 `checkAtmosGameSupport` 开头（`0x1e468`）与 `mov w8,#0x8000`（`0x1f0bc`）。`libaudioflinger.so` 里找 `PlaybackThread` 构造中 `property_get` 后与 `"dolby"`（`0x626c6f64` + `y`）比较、`strb` 到某偏移的那段，记下偏移，再找所有 `ldrb` 这个偏移后 `cmp #1; b.ne` 且紧跟 `setParameter(GAMEEXT…)`（`mov w3, #0x4401`）的三处。
-   - 更新 `atmosgame.sh` 的原厂 / 结果校验值和十进制偏移（代码段文件偏移等于地址），并在真机上按 [自检](#自检) 核对。`libaudioflinger.so` 按版本成对登记（`AF_STOCK_<n>` / `AF_OUT_<n>`），开机时按手机上的原厂文件选；偏移变了的版本要另加一组偏移。17.0.2.300 的三处偏移与 17.0.1.202 相同（补丁点前后指令一致，整段只有日志行号不同），只加了一对校验值；`libwilhelm.so` 两版相同。
+   - 更新 `atmosgame.sh` 的原厂 / 结果校验值 `AF_STOCK` / `AF_OUT` 和十进制偏移（当前 PKR110：原厂 `9db382da…`、改完 `d72a3468…`，三处 `1344676` / `1356044` / `1375484`），并重新跑 `verify_port.py`；真机按 [自检](#自检) 核对。
 5. **重编并重刷**：运行 `python3 build.py` 与 `bash tests/simulate.sh` 验证通过后重刷即可（`early.sh` 依赖 `customize.sh` 写入的 `WANT_FINGERPRINT`）。
 
 ### 场景二：移植到其他一加 / ColorOS 机型（复用同一套杜比库）
@@ -469,7 +473,7 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（197 �
 在场景一基础上，还需核对以下位置：
 
 1. **机型与安卓版本白名单**：
-   - `module/customize.sh`：修改 `ro.product.model`（当前 `PJZ110`）与 `ro.build.version.sdk`（当前 `37`）；`module/early/early.sh` 会自动读取安装时写入的 `build.conf`，无需硬编码。
+   - `module/customize.sh`：修改 `ro.product.model`（当前 `PKR110`）与 `ro.build.version.sdk`（当前 `37`）；`module/early/early.sh` 会自动读取安装时写入的 `build.conf`，无需硬编码。
    - `module/common.sh`：如目标系统使用不同的元模块或 `NoMount` 版本，按需调整 `NM_DIR` / `NM_MIN` 与 `BASE_DESC`。
 2. **目录冲突与配置路径**：
    - 核对目标机型 `/system_ext/lib64/` 下是否存在与本模块同名的杜比/Codec2 库（`customize.sh` 检测到同名文件会拒绝安装）。
@@ -517,4 +521,3 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（197 �
 - [SADIE II Database](https://www.york.ac.uk/sadie-project/database.html)（University of York，Apache 2.0）：KU100、KEMAR 头部模型。C. Armstrong, L. Thresh, D. Murphy, G. Kearney, "A Perceptual Evaluation of Individual and Non-Individual HRTFs: A Case Study of the SADIE II Database", *Applied Sciences* 8(11), 2029, 2018. [doi:10.3390/app8112029](https://doi.org/10.3390/app8112029)
 - [The FABIAN head-related transfer function data base](https://doi.org/10.14279/depositonce-5718)（TU Berlin，CC BY-NC-SA 4.0）：FABIAN 头部模型。F. Brinkmann, A. Lindau, S. Weinzierl 等，2017。本仓库 `module/hrir/fabian.hrir` 为其改编，同样以 CC BY-NC-SA 4.0 提供，仅限非商业使用
 - [SOFA（AES69）](https://www.sofaconventions.org/) 空间声学数据格式
-

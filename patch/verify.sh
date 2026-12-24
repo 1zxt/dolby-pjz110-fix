@@ -2,7 +2,7 @@
 # 逐项对比打补丁前后的两个库（只在电脑上）
 cd "$(dirname "$0")"
 B=/f/sdk/android/ndk/29.0.14206865/toolchains/llvm/prebuilt/windows-x86_64/bin
-SRC=../一加13官方c17103杜比全景+解码器_KSU_1.zip
+SRC=../BASE.zip
 T=$(mktemp -d)
 check() {  # 包内路径 补好的库 代码文件 代码位置
   unzip -p "$SRC" "$1" > "$T/orig.so"

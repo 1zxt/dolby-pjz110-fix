@@ -12,9 +12,9 @@
   均衡器曲线  长按控制点后才能拖，上下滑页面时不误拖
   头部追踪    NavigationKt / FloatingNavToolbarKt 接入第 4 页“追踪”（HeadTrackNav）
   翻页手感    底栏切页改用 300 ms 缓动；主界面翻页和场景轮播要更明显的横向手势才开始，斜着上下滑不再被翻页抢走（PagerFeel）
-  版本号      5 -> 13（签名换了，系统靠更高的版本号才会换掉旧的）
+  版本号      底包 5 -> 当前 30（沿用 PKR110 适配签名；versionCode 递增以覆盖升级）
 """
-import glob, hashlib, os, re, shutil, struct, subprocess, sys, zipfile
+import glob, hashlib, os, re, shlex, shutil, struct, subprocess, sys, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -43,7 +43,9 @@ def _find_clang():
 
 
 CLANG = _find_clang()
-ZIPALIGN = BT / ('zipalign.exe' if (BT / 'zipalign.exe').exists() else 'zipalign')
+HELPER_CC_FLAGS = shlex.split(os.environ.get('HELPER_CC_FLAGS', ''))
+HELPER_LD = os.environ.get('HELPER_LD')
+ZIPALIGN = Path(os.environ.get('ZIPALIGN', BT / ('zipalign.exe' if (BT / 'zipalign.exe').exists() else 'zipalign')))
 JADX = Path(os.environ.get('JADX_JAR', Path.home() / '.local/share/jadx/lib/jadx-1.5.6-all.jar'))
 KOTLIN = os.environ.get('KOTLIN_STDLIB') or next(iter(sorted(glob.glob(
     r'F:\caches\gradle\caches\modules-2\files-2.1\org.jetbrains.kotlin\kotlin-stdlib\2.3.*\*\kotlin-stdlib-2.3.*.jar'))), '')
@@ -272,11 +274,16 @@ def compile_info(w):
 
 
 def helper(out):
-    run(CLANG, '--target=aarch64-linux-android35', '-O2', '-Wall', '-Wextra', '-Werror', '-fPIE', '-pie', '-fstack-protector-strong',
-        '-Wl,--build-id=none', '-s', '-o', out / 'audioinfo', APP / 'helper/audioinfo.c')
-    # 游戏杜比全景声自检用的探针（module/atmoscheck.sh 调用）
-    run(CLANG, '--target=aarch64-linux-android35', '-O2', '-Wall', '-Wextra', '-Werror', '-fPIE', '-pie', '-fstack-protector-strong',
-        '-Wl,--build-id=none', '-s', '-o', out / 'atmosprobe', APP / 'helper/atmosprobe.c', '-lOpenSLES')
+    # 分两步编译再链接：ARM64 宿主可用系统 clang + NDK 的 sysroot / compiler-rt，
+    # 也能兼容只能分步执行的 qemu NDK。HELPER_CC_FLAGS 用来传 --sysroot 等参数。
+    link = ['-fuse-ld=' + HELPER_LD] if HELPER_LD else []
+    for name, src, extra in (('audioinfo', 'audioinfo.c', ()), ('atmosprobe', 'atmosprobe.c', ('-lOpenSLES',))):
+        obj = out / (name + '.o')
+        run(CLANG, '--target=aarch64-linux-android35', *HELPER_CC_FLAGS, '-O2', '-Wall', '-Wextra', '-Werror', '-fPIE',
+            '-c', APP / 'helper' / src, '-o', obj)
+        run(CLANG, '--target=aarch64-linux-android35', *HELPER_CC_FLAGS, '-O2', '-fPIE', '-pie', '-fstack-protector-strong',
+            *link, '-Wl,--build-id=none', '-s', '-o', out / name, obj, *extra)
+        obj.unlink()
 
 
 def record(out):
@@ -297,7 +304,12 @@ def main():
     w.mkdir(parents=True, exist_ok=True)
     out = APP / 'out'
     out.mkdir(exist_ok=True)
-    src = zipfile.ZipFile(glob.glob(str(ROOT / '一加13官方*.zip'))[0]).read(SRC_IN_ZIP)
+    # 底包：用户给的 BASE.zip（一加 Ace 5 Pro 官方杜比底包）；可用 BASE_ZIP 覆盖路径
+    cands = [os.environ['BASE_ZIP']] if os.environ.get('BASE_ZIP') else glob.glob(str(ROOT / 'BASE.zip'))
+    if not cands:
+        sys.exit('找不到底包 BASE.zip')
+    src = zipfile.ZipFile(cands[0]).read(SRC_IN_ZIP)
+    print('底包 %s 里的 APK：%d 字节 %s' % (os.path.basename(cands[0]), len(src), hashlib.sha256(src).hexdigest()))
     assert hashlib.sha256(src).hexdigest() == SRC_SHA
     (w / 'src.apk').write_bytes(src)
     z = zipfile.ZipFile(w / 'src.apk')
@@ -317,7 +329,10 @@ def main():
     info, quiet = compile_info(w)
     assert info[:8] == quiet[:8] == b'dex\n039\0'
     (out / 'quiet.dex').write_bytes(quiet)
-    helper(out)
+    if os.environ.get('SKIP_HELPER') != '1':   # 没有可用 NDK 时沿用现成的两个 C 小程序
+        helper(out)
+    else:
+        print('SKIP_HELPER=1：不重编 audioinfo / atmosprobe')
     assert 'classes4.dex' not in z.namelist()
     with zipfile.ZipFile(w / 'raw.apk', 'w') as o:
         for i in z.infolist():

@@ -7,7 +7,7 @@ sys.path.insert(0, HERE)
 from a64sim import Cpu, load, RET, M64
 
 ROOT = os.path.dirname(HERE)
-SRC = os.path.join(ROOT, '一加13官方c17103杜比全景+解码器_KSU_1.zip')
+SRC = os.path.join(ROOT, 'BASE.zip')
 IN_SRC = 'system/system_ext/lib64/dolbyaidl/libcodec2_soft_ac4dec_dolby.so'
 IN_ZIP = 'system/system_ext/lib64/libcodec2_soft_ac4dec_dolby.so'
 AT, QMEM, LOG, PROP = 0x2e25c0, 0x2dc6c0, 0x2dc550, 0x2e2580

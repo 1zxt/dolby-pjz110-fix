@@ -6,7 +6,7 @@
 import hashlib, os, struct, sys, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SRC = os.path.join(HERE, '..', '一加13官方c17103杜比全景+解码器_KSU_1.zip')
+SRC = os.path.join(HERE, '..', 'BASE.zip')
 OUT = os.path.join(HERE, 'out')
 AIDL = 'system/vendor/lib64/soundfx/libswdapaidl.so'
 DMSHAL = 'system/system_ext/lib64/dolbyaidl/libdmshal_dolby.so'

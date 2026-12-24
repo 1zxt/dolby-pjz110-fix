@@ -199,11 +199,11 @@ public final class AudioNames {
     }
 
     /**
-     * 输出硬件固定的采样率，不知道返回 0。一加 13 的扬声器后端固定 48 kHz / 24 位（音频 HAL 的日志），
+     * 输出硬件固定的采样率，不知道返回 0。一加 Ace 5 Pro 的扬声器后端固定 48 kHz / 24 位（音频 HAL 的日志），
      * 直通送进去的 88.2 / 96 kHz 也由 DSP 转成 48 kHz；这个值状态文字里没有，只能按机型写。
      */
     public static int hardwareRate(String model, long device) {
-        return device == 0x2 && "PJZ110".equals(model) ? 48000 : 0;
+        return device == 0x2 && "PKR110".equals(model) ? 48000 : 0;
     }
 
     public static boolean bluetooth(long d) {

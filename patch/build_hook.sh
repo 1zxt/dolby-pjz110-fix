@@ -25,7 +25,10 @@ for h in hook hook_dms hook_ac4 hook_gdp; do
   "$B/llvm-readelf$EXE" -SW out/$h.elf | grep -E '\.(text|data|bss|rodata|got)' || true
   sha256sum out/$h.bin; stat -c '%s 字节' out/$h.bin
 done
-"$B/clang$EXE" --target=aarch64-linux-android30 -c nuplayer.S -o out/nuplayer.o
+# 先预处理再汇编：qemu 下的 clang 驱动在汇编预处理阶段会再次执行自身，
+# 拆开后 ARM64 宿主也能用 NDK 29 复现同样的补丁字节。
+"$B/clang$EXE" --target=aarch64-linux-android30 -x assembler-with-cpp -E nuplayer.S -o out/nuplayer.s
+"$B/clang$EXE" --target=aarch64-linux-android30 -c -x assembler out/nuplayer.s -o out/nuplayer.o
 "$B/ld.lld$EXE" -T nuplayer.ld -nostdlib -static --no-dynamic-linker out/nuplayer.o -o out/nuplayer.elf
 "$B/llvm-objcopy$EXE" -O binary --only-section=.text out/nuplayer.elf out/nuplayer.bin
 sha256sum out/nuplayer.bin; stat -c '%s 字节' out/nuplayer.bin

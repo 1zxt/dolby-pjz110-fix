@@ -45,7 +45,9 @@ name = 'dolby_test_%d' % os.getpid()
 exe = w + '/audioinfo'
 q = lambda k, v: '-D%s="%s"' % (k, v)
 def build(out, data):
-    subprocess.check_call(['gcc', '-O1', '-g', '-fsanitize=address,undefined', '-Wall', '-Wextra', '-Wno-unused-result', '-D_GNU_SOURCE', '-include', 'stddef.h', '-include', 'strings.h', q('SOCKET_NAME', name), q('APP_DATA', data),
+    # proot / 部分容器里 ASan 起不来；显式关闭时仍跑全部功能断言。
+    san = [] if os.environ.get('AUDIOINFO_NO_ASAN') == '1' else ['-fsanitize=address,undefined']
+    subprocess.check_call(['gcc', '-O1', '-g', *san, '-Wall', '-Wextra', '-Wno-unused-result', '-D_GNU_SOURCE', '-include', 'stddef.h', '-include', 'strings.h', q('SOCKET_NAME', name), q('APP_DATA', data),
                            q('DUMPSYS', fake), q('APP_PROCESS', app), q('MUSIC', music), q('PROC', w + '/proc'), q('LOGCAT', w + '/logcat'), q('LOGS_DIR', w + '/logs'), q('SETPROP', sp_bin), q('MODULE_CONF', cfile), q('SH', '/bin/bash'), q('HRIR_SH', hrir), src, '-o', out])
 # 假的 logcat：记下参数，吐出 logcat.out；假的模块日志：旧的线程、别的进程的同号线程、同一线程更早的记录
 open(w + '/logcat', 'w').write('#!/bin/bash\necho "$*" > %s/logcat.args\ncat %s/logcat.out 2>/dev/null\n' % (w, w))

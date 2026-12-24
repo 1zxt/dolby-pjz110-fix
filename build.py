@@ -1,40 +1,35 @@
-# 从原模块压缩包生成 PJZ110 / NoMount 版。用法：python build.py
+# 从 PKR110 底包 BASE.zip 生成 PKR110 / NoMount 模块包。用法：python build.py
 import hashlib, os, re, shutil, struct, sys, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, 'patch'))
 sys.dont_write_bytecode = True
 import patch_libs
-SRC = os.path.join(HERE, '一加13官方c17103杜比全景+解码器_KSU_1.zip')
-SRC_SHA = '6a3af66bb7e6a013d1feb50f9495186587e403e641ee98c4b7daa06c6b6eb86d'
+SRC = os.path.join(HERE, 'BASE.zip')          # 一加 Ace 5 Pro（PKR110）官方杜比底包
+SRC_SHA = 'af1e8e1fede45f7fde46b6defd518eeb7fc0462110e6dacd93632af2c5d85099'
 MOD = os.path.join(HERE, 'module')
 DIST = os.path.join(HERE, 'dist')
-STOCK = {  # 2026-12-02 从 PJZ110_17.0.1.202(CN01) 读到的原文件校验值
+STOCK = {  # 2026-12-09 从 PKR110_17.0.0.102(CN01) 读到的原文件校验值
     '/system_ext/etc/vintf/manifest.xml': '9e43a7c680edb0fb0da3fbe18ae72ccc77ecf7b189e319bb777fe339ba40d9ee',
     '/vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml': '287c7bb198db160e2f2f43f2ad8e252e45994232b9e49defeb7f435de00592e0',
-    '/odm/etc/audio_effects_config.xml': 'f80ad6eff3f9ea5de7e7500ba8159df2d02052b37d031d8f35e1475603664eea',
+    '/odm/etc/audio_effects_config.xml': '37af5eebd03e7880672285150e0e5a8d522a23b0db2c8b9648d74bc1f5fb15e3',
 }
-VINTF = [
-    ('vintf/system_ext.xml', 'early/vintf/system_ext/etc/vintf/manifest.xml', '/system_ext/etc/vintf/manifest.xml', 'u:object_r:system_file:s0'),
-    ('vintf/clearkey.xml', 'early/vintf/vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml', '/vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml', 'u:object_r:vendor_configs_file:s0'),
+VINTF = [  # 合并好的清单（按 PKR110 原厂清单加杜比声明，原厂校验值与上面 STOCK 一致）
+    ('vintf/system_ext.xml', 'vintf_system_ext.xml', '/system_ext/etc/vintf/manifest.xml', 'u:object_r:system_file:s0'),
+    ('vintf/clearkey.xml', 'vintf_clearkey.xml', '/vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml', 'u:object_r:vendor_configs_file:s0'),
 ]
 PLAYER = os.path.join(HERE, 'stock', 'liboplusmediaplayerservice.so')  # 手机原文件，只用来核对，不进包
-PLAYER_SHA = 'a5ecaec1d3215f08ed62989806ba81c3562b504f6b359fb8d82ee31a0f67ac1c'
-PLAYER_FIX = [  # 位置、原指令、跳到哪里：把“相等才跳”改成“一定跳”
-    (0x1b454, '00030034', 0x1b4b4),  # 创建解码器前的判断
-    (0x1bdfc, 'e0040034', 0x1be98),  # 通知应用“不支持 AC3”前的判断
+PLAYER_SHA = '344fe6e027313a10af052f9861c7e1195756067548e17608028039bb2ba8bdda'  # PKR110 17.0.0.102
+PLAYER_FIX = [  # 位置、原指令、跳到哪里：把“相等才跳”改成“一定跳”（strncmp 与 dolby 相等才跳）
+    (0x1b39c, '00030034', 0x1b3fc),  # 创建解码器前的判断
+    (0x1bd44, 'e0040034', 0x1bde0),  # 通知应用“不支持 AC3”前的判断
 ]
-# 系统播放器 /system/lib64/libmediaplayerservice.so：每个系统版本一份手机原文件（只用来核对，不进包）、一张指令表。
-# 补丁代码只有一份（nuplayer.S）：各版都放在代码段末尾空白处，那里到 property_get_int32 的距离各版相同，
-# 编出来的字节也就相同。nuplayer_rows 逐版核对：空白处全 0、bl 正好落在该版的 property_get_int32、
-# 调用处在 NuPlayer::instantiateDecoder 里且正是下面这条指令。
+NUPLAYER = os.path.join(HERE, 'stock', 'libmediaplayerservice.so')  # 手机原文件，只用来核对，不进包
+NUPLAYER_SHA = '87d30ae8ca03db0f11d710c961430a311c6f07d1255d1b57d862fe3feefc8b6b'  # PKR110 17.0.0.102
 NUPLAYER_CODE = os.path.join(HERE, 'patch', 'out', 'nuplayer.bin')   # 由 patch/build_hook.sh 编译
-NUPLAYER_CODE_SHA = '6e8221188b8ad4213540aa121120a9f838e6bf9c708d6333fffd22a6b17a5533'
-NUPLAYER = [  # 系统版本、stock/ 里的文件、校验值、代码段位置、补丁放哪（第一版与 nuplayer.ld 一致）、调用处
-    ('17.0.1.202', 'libmediaplayerservice.so', 'd451f3702175cbc4ca218b00e54042cedbacaf7860437900fbc2ca7659d3bcc0', 0x7b000, 0x17e580, 0xd62d8),
-    ('17.0.2.300', 'libmediaplayerservice-17.0.2.300.so', '2a011098a45b08ef2a9781275e736b436b6535d2d125fc7c64db5da7ee5a0b98', 0x7c000, 0x17f760, 0xd74b0),
-]
-NUPLAYER_OLD = '68074939'   # ldrb w8, [x27, #0x241]：读“空间音频已打开”，改成调用上面那段
-NUPLAYER_FUNC = '_ZN7android8NuPlayer18instantiateDecoderEbPNS_2spINS0_11DecoderBaseEEEb'
+NUPLAYER_CODE_SHA = '2bbda30e05a539e08c5a3184b1a2fb34867e599c921f5f65abeb16aa0d61abf5'
+NUPLAYER_AT = 0x7c174      # 代码段里一段 3724 字节全零的空隙（函数之间的对齐填充）
+NUPLAYER_CALL = (0xd6170, '68074939')   # ldrb w8, [x27, #0x241]：读“空间音频已打开”，改成调用上面那段
+NUPLAYER_PROP = 0x17c4a8   # PKR110 原厂库 property_get_int32 的 PLT 槽（GOT 0x18a2b0）
 HOOK = os.path.join(HERE, 'patch', 'out', 'hook.bin')  # 这两个由 patch/build_hook.sh 编译
 HOOK_DMS = os.path.join(HERE, 'patch', 'out', 'hook_dms.bin')
 AC4DEC = 'system/system_ext/lib64/dolbyaidl/libcodec2_soft_ac4dec_dolby.so'
@@ -89,7 +84,7 @@ PATCHED = {  # 打完补丁后应有的校验值，见 patch/patch_libs.py
     AC4DEC: '2b22e8c322b8c7994571e97ab1b842e4e8555d47ab79bc6b77742ebd6ddee072',  # AC4 调自己的初始化函数；支持 5.1 及 7.1.4（12 声道对象渲染）；AC4_IMS 开关；仅对 IMS 生效的实时 Q28 Biquad 调音（debug.mio.dolby.ac4tune=1..3）；每个解码器第一帧和换种类时打出核心报告的节目类型（见 AC4_KIND_LOG）
 }
 # NoMount 给新建的目录不会更新上级目录的链接数，检测软件能据此看出 /system_ext/lib64 和 /vendor/etc 被改过。
-# 所以不再新建目录：解码器的库直接放进 /system_ext/lib64（PJZ110 上没有同名文件），
+# 所以不再新建目录：解码器的库直接放进 /system_ext/lib64（PKR110 上没有同名文件），
 # /vendor/etc/dolby 不再放，改读 /odm/etc/dolby 里同一份配置（原系统就有这个目录）。
 # 杜比 App 同理：不再新建 LunarisDolby 目录，APK 直接放进 /system_ext/priv-app。
 # 用 build_app.py 生成的版本（加了“通知显示音频信息”），签名是 app/sign 里的。
@@ -108,11 +103,15 @@ TEXT_FIX = {  # 包内原路径：(改哪种, 应有几处, 改完的校验值)
 }
 DROP = ('system/vendor/lib64/dolbyaidl/', 'system/vendor/etc/audio/', VENDOR_DAX)
 CODECS = 'system/vendor/etc/media_codecs_c2_audio.xml'
-# /vendor/etc 里也不能多出文件名：NoMount 开着“屏蔽隔离进程”时，隔离进程看不到新增的文件，检测软件比较两边的文件名就能发现。
-# 所以杜比解码器并进原厂就有的这份清单。各份主清单（media_codecs*.xml）都引用它，而且就在 media_codecs_c2_audio.xml 前面，解码器的先后不变。
-CODECS_NEW = 'system/vendor/etc/media_codecs_vendor_audio.xml'
-CODECS_STOCK_SHA = '7243761f12b860cd9edc37295f3f3452d159e11249baab8525e59f65f5e392dc'  # 17.0.2.300 的原文件
-CODECS_STOCK = '''<?xml version="1.0" encoding="utf-8" ?>
+CODECS_C2_STOCK_SHA = 'e972ce7a64b30419379b40cc8940d0f8ae159f2b5da4cb755da3b18e33196652'
+CODECS_C2_OURS_SHA = '7e922d5fa908e77d464b39d40d93914e099da08a87ecdc6e398b334717175166'
+# 1.6.1：不新增 /vendor/etc 文件名，把杜比声明合并进原厂已有的 vendor_audio 清单。
+# PKR110 当前清单经 root 只读核验，与此基线逐字节相同；保留 c2 清单中的 QTI 原厂 codec，
+# 只从 c2 清单移出两条 Dolby 声明，避免它们同时出现在两个被 include 的文件中。
+CODECS_VENDOR = 'system/vendor/etc/media_codecs_vendor_audio.xml'
+CODECS_VENDOR_STOCK_SHA = '7243761f12b860cd9edc37295f3f3452d159e11249baab8525e59f65f5e392dc'
+CODECS_VENDOR_OURS_SHA = 'dbadadf74ffced7c630c06751ac6e100fb5c417767d62a03d6c00643997cade8'
+CODECS_VENDOR_STOCK = '''<?xml version="1.0" encoding="utf-8" ?>
 <!-- Copyright (C) 2015-2021 The Linux Foundation. All rights reserved.
      Not a contribution.
      Copyright (C) 2012 The Android Open Source Project
@@ -201,12 +200,17 @@ def gamedap_effects(xml):
         lines.insert(at[0] + 1, new)
     return ''.join(lines)
 
-def merge_codecs(xml):
+def split_codecs(xml):
+    """移除 c2 清单中的 Dolby 项但保留 PKR 的其余 decoders/encoders。"""
     blocks = re.findall(r'[ \t]*<MediaCodec name="c2\.dolby\..*?</MediaCodec>\n', xml, re.S)
     assert len(blocks) == 2, blocks
+    assert sha(CODECS_VENDOR_STOCK.encode()) == CODECS_VENDOR_STOCK_SHA
     end = '    </Decoders>\n'
-    assert sha(CODECS_STOCK.encode()) == CODECS_STOCK_SHA and CODECS_STOCK.count(end) == 1
-    return CODECS_STOCK.replace(end, ''.join(blocks) + end)
+    assert CODECS_VENDOR_STOCK.count(end) == 1
+    c2 = re.sub(r'[ \t]*<MediaCodec name="c2\.dolby\..*?</MediaCodec>\n', '', xml, flags=re.S)
+    assert 'c2.dolby.' not in c2
+    vendor = CODECS_VENDOR_STOCK.replace(end, ''.join(blocks) + end)
+    return c2, vendor
 
 def player_rows():
     lib = open(PLAYER, 'rb').read()
@@ -221,57 +225,26 @@ def player_rows():
         t += '%x\t%s\t%s\t%s\n' % (at, old.hex(), new.hex(), ''.join('\\%03o' % b for b in new))
     return t.encode()
 
-def dynsyms(lib):
-    """动态符号表：[(名字, 地址, 大小)]，下标就是重定位里的符号号"""
-    tags = {t: v for _, t, v in patch_libs.dynamic(lib)}
-    strtab = patch_libs.va2off(lib, tags[5])
-    sec = next(s for s in patch_libs.sections(lib) if s['n'] == '.dynsym')
-    assert sec['addr'] == tags[6]
-    out = []
-    for o in range(sec['off'], sec['off'] + sec['size'], 24):
-        name, _, _, _, value, size = struct.unpack_from('<IBBHQQ', lib, o)
-        out.append((lib[strtab + name:lib.index(b'\0', strtab + name)].decode(), value, size))
-    return out
-
-def plt_of(lib, name):
-    """name 的 PLT 入口地址：按 JUMP_SLOT 重定位找到它的 GOT 格，再找读这一格的 PLT 入口（adrp x16 + ldr x17）"""
-    tags = {t: v for _, t, v in patch_libs.dynamic(lib)}
-    syms = dynsyms(lib)
-    rel = patch_libs.va2off(lib, tags[23])
-    got = [r_off for i in range(0, tags[2], 24)
-           for r_off, info, _ in [struct.unpack_from('<QQq', lib, rel + i)]
-           if info & 0xffffffff == 1026 and syms[info >> 32][0] == name]
-    assert len(got) == 1, name
-    plt = next(s for s in patch_libs.sections(lib) if s['n'] == '.plt')
-    hits = []
-    for at in range(plt['addr'], plt['addr'] + plt['size'], 4):
-        adrp, ldr = struct.unpack_from('<II', lib, plt['off'] + at - plt['addr'])
-        if adrp & 0x9f00001f != 0x90000010 or ldr & 0xffc003ff != 0xf9400211: continue
-        page = ((adrp >> 29 & 3 | (adrp >> 5 & 0x7ffff) << 2) << 12)
-        page -= (1 << 33) if page & (1 << 32) else 0
-        if (at & ~0xfff) + page + (ldr >> 10 & 0xfff) * 8 == got[0]: hits.append(at)
-    assert len(hits) == 1, name
-    return hits[0]
-
-def nuplayer_rows(ver, f, want, text, put_at, call_at):
-    lib = open(os.path.join(HERE, 'stock', f), 'rb').read()
-    assert sha(lib) == want, f'系统播放器原文件不对（{ver}）'
+def nuplayer_rows():
+    lib = open(NUPLAYER, 'rb').read()
+    assert sha(lib) == NUPLAYER_SHA, '系统播放器原文件不对'
     code = open(NUPLAYER_CODE, 'rb').read()
     assert sha(code) == NUPLAYER_CODE_SHA and len(code) % 4 == 0, '补丁代码和审过的版本不同'
+    w = struct.unpack_from('<I', code, 0x10)[0]
+    tgt = NUPLAYER_AT + 0x10 + (((w & 0x3ffffff) << 2) if not (w & 0x2000000) else ((w & 0x3ffffff) - (1 << 26)) << 2)
+    assert w >> 26 == 0x25 and tgt == NUPLAYER_PROP, '补丁没有调用 PKR110 的 property_get_int32'
     rx = [p for p in patch_libs.phdrs(lib) if p['type'] == 1 and p['flags'] & 1][0]
-    nxt = min(p['va'] for p in patch_libs.phdrs(lib) if p['type'] == 1 and p['va'] > rx['va'])
-    assert rx['off'] == rx['va'] == text and rx['va'] + rx['fsz'] <= put_at and put_at + len(code) <= nxt, ver
-    bl = [i for i in range(0, len(code), 4) if code[i + 3] >> 2 == 0x25]   # 补丁里唯一的 bl：property_get_int32
-    assert len(bl) == 1, '补丁代码里应只有一条 bl'
-    off = int.from_bytes(code[bl[0]:bl[0] + 4], 'little') & 0x3ffffff
-    assert put_at + bl[0] + ((off - (1 << 26) if off >> 25 else off) << 2) == plt_of(lib, 'property_get_int32'), ver
-    func = [(v, s) for n, v, s in dynsyms(lib) if n == NUPLAYER_FUNC]
-    assert len(func) == 1 and func[0][0] <= call_at < func[0][0] + func[0][1], ver
-    rows = [(put_at + i, bytes(4), code[i:i + 4]) for i in range(0, len(code), 4)]
-    # 最后才改调用的地方，没写完也不会用到
-    rows.append((call_at, bytes.fromhex(NUPLAYER_OLD), (0x94000000 | (put_at - call_at) // 4).to_bytes(4, 'little')))
+    # 补丁放在 .text 里函数之间的全零空隙：整段都在可执行段内，且必须是 0
+    assert rx['off'] == rx['va'] == 0x7b000, hex(rx['va'])
+    assert rx['va'] <= NUPLAYER_AT and NUPLAYER_AT + len(code) <= rx['va'] + rx['fsz'], hex(NUPLAYER_AT)
+    assert lib[NUPLAYER_AT:NUPLAYER_AT + len(code)] == bytes(len(code)), '补丁位置不是空的'
+    assert not (NUPLAYER_AT <= NUPLAYER_CALL[0] < NUPLAYER_AT + len(code)), '补丁位置盖住了调用点'
+    rows = [(NUPLAYER_AT + i, bytes(4), code[i:i + 4]) for i in range(0, len(code), 4)]
+    at, old = NUPLAYER_CALL      # 最后才改调用的地方，没写完也不会用到
+    call = (0x94000000 | (((NUPLAYER_AT - at) // 4) & 0x3ffffff)).to_bytes(4, 'little')
+    rows.append((at, bytes.fromhex(old), call))
     for at, old, new in rows:
-        assert lib[at:at + 4] == old, (ver, hex(at))
+        assert lib[at:at + 4] == old, hex(at)
     return ''.join('%x\t%s\t%s\t%s\n' % (a, o.hex(), n.hex(), ''.join('\\%03o' % b for b in n)) for a, o, n in rows if n != o).encode()
 
 def runpath_at(lib):
@@ -362,6 +335,22 @@ def main():
     old, new = b'/system/system_ext/priv-app/LunarisDolby/LunarisDolby.apk', b'/system/system_ext/priv-app/LunarisDolby.apk'
     assert out['install-app.sh'].count(old) == 1
     out['install-app.sh'] = out['install-app.sh'].replace(old, new)
+    # 本地编译的 APK 签名和系统里已装的旧版不同：把 pm 的失败原因说清楚，并告诉用户怎么处理
+    old_pm = b'"$BB" timeout -s TERM -k 1 35 pm install -r --user 0 "$T/base.apk" || exit 1'
+    new_pm = (
+        b'out=$("$BB" timeout -s TERM -k 1 35 pm install -r --user 0 "$T/base.apk" 2>&1); rc=$?\n'
+        b'echo "$out"\n'
+        b'if [ "$rc" != 0 ]; then\n'
+        b'    case "$out" in\n'
+        b"        *INCOMPATIBLE*|*signature*|*\xe7\xad\xbe\xe5\x90\x8d*)\n"
+        b"            echo '\xe6\x97\xa7\xe7\x89\x88\xe6\x9d\x9c\xe6\xaf\x94 App \xe4\xb8\x8e\xe6\x9c\xac\xe6\xa8\xa1\xe5\x9d\x97\xe9\x87\x8c\xe7\x9a\x84 APK \xe7\xad\xbe\xe5\x90\x8d\xe4\xb8\x8d\xe5\x90\x8c\xef\xbc\x8c\xe6\x97\xa0\xe6\xb3\x95\xe8\xa6\x86\xe7\x9b\x96\xe5\xae\x89\xe8\xa3\x85\xe3\x80\x82'\n"
+        b"            echo '\xe8\xaf\xb7\xe5\x88\xb0\xe2\x80\x9c\xe8\xae\xbe\xe7\xbd\xae \xe2\x86\x92 \xe5\xba\x94\xe7\x94\xa8 \xe2\x86\x92 \xe6\x9d\x9c\xe6\xaf\x94\xe5\x85\xa8\xe6\x99\xaf\xe5\xa3\xb0\xe2\x80\x9d\xe5\x8d\xb8\xe8\xbd\xbd\xe6\x97\xa7\xe7\x89\x88\xef\xbc\x8c\xe7\x84\xb6\xe5\x90\x8e\xe9\x87\x8d\xe5\x90\xaf\xe6\x89\x8b\xe6\x9c\xba\xe8\xae\xa9\xe6\xa8\xa1\xe5\x9d\x97\xe9\x87\x8d\xe6\x96\xb0\xe5\xae\x89\xe8\xa3\x85\xe3\x80\x82' ;;\n"
+        b'    esac\n'
+        b'    exit 1\n'
+        b'fi'
+    )
+    assert out['install-app.sh'].count(old_pm) == 1
+    out['install-app.sh'] = out['install-app.sh'].replace(old_pm, new_pm)
     labels = {}
     for l in z.read('labels.tsv').decode().splitlines():
         s, mode, label = l.split('\t'); labels[s] = (mode, label)
@@ -372,16 +361,30 @@ def main():
         b = z.read(s)
         assert sha(b) == h, s
         if s.startswith(DROP): continue
+        # PKR110：底包里的这份配置就是本机原厂文件 + 两个杜比解码器条目（其余逐字节相同），
+        # 直接整份放上去，不裁掉 c2.qti.*，免得 ALAC / APE / DSD 这些原厂解码器从列表里消失。
+        # （上游 PJZ110 构建会裁成只剩杜比两项；本树保留 PKR 原厂完整清单，不采用裁剪。）
         if s == EFFECTS: b = gamedap_effects(b.decode()).encode(); done.add(s)
         if s in PATCHED: b = patched(s, b); done.add(s)
         if s in TEXT_FIX: b = fix_text(s, b); done.add(s)
         mode, label = labels[s]
+        if s == CODECS:
+            assert sha(b) == CODECS_C2_STOCK_SHA, 'PKR110 c2 codec baseline changed'
+            c2, vendor = split_codecs(b.decode())
+            assert sha(c2.encode()) == CODECS_C2_OURS_SHA, sha(c2.encode())
+            assert sha(vendor.encode()) == CODECS_VENDOR_OURS_SHA, sha(vendor.encode())
+            # 与 PJZ110 上游相同：Dolby entries 移入原厂已有的 vendor_audio 文件；
+            # PKR110 特例是不能丢掉 c2 文件里的 QTI 原厂解码器和编码器。
+            out[CODECS] = c2.encode()
+            rows.append((CODECS, target, len(c2.encode()), mode, label))
+            out[CODECS_VENDOR] = vendor.encode()
+            rows.append((CODECS_VENDOR, '/' + CODECS_VENDOR[len('system/'):], len(vendor.encode()), mode, label))
+            done.add(CODECS)
+            continue
         if s.startswith(LIBDIR_OLD):
             assert target == '/' + s[len('system/'):] and '/' not in s[len(LIBDIR_OLD):]
             s = LIBDIR_NEW + s[len(LIBDIR_OLD):]; target = '/' + s[len('system/'):]
             assert s not in out, s
-        if s == CODECS:
-            s, target, b = CODECS_NEW, '/' + CODECS_NEW[len('system/'):], merge_codecs(b.decode()).encode(); done.add(CODECS)
         if s == APK_OLD:
             s, target, b = APK_NEW, '/' + APK_NEW[len('system/'):], app['LunarisDolby.apk']; done.add(APK_OLD)
         out[s] = b
@@ -403,18 +406,20 @@ def main():
     out['labels.tsv'] = ''.join(f'{s}\t{m}\t{l}\n' for s, t, n, m, l in rows).encode()
     v = ''
     for name, src, target, label in VINTF:
-        b = z.read(src); out['early/' + name] = b
+        b = open(os.path.join(HERE, src), 'rb').read(); out['early/' + name] = b
         v += f'{name}\t{target}\t{STOCK[target]}\t{sha(b)}\t{label}\n'
     out['early/vintf.tsv'] = v.encode()
     out['stock.conf'] = f"EFFECTS_STOCK={STOCK['/odm/etc/audio_effects_config.xml']}\nEFFECTS_OURS={sha(out['system/odm/etc/audio_effects_config.xml'])}\n".encode()
     assert sha(out[EFFECTS]) not in EFFECTS_OLD
     out['stock.conf'] += f'EFFECTS_OLD="{" ".join(EFFECTS_OLD)}"\n'.encode()
     out['stock.conf'] += f'PLAYER_STOCK={PLAYER_SHA}\n'.encode()
-    # 认得的系统播放器版本：校验值:代码段位置:系统版本（指令表 nuplayer-<系统版本>.tsv）
-    out['stock.conf'] += ('NUPLAYER_STOCK="%s"\n' % ' '.join(f'{h}:{t:08x}:{v}' for v, _, h, t, _, _ in NUPLAYER)).encode()
+    out['stock.conf'] += f'NUPLAYER_STOCK={NUPLAYER_SHA}\n'.encode()
+    out['stock.conf'] += (
+        f'CODECS_C2_STOCK={CODECS_C2_STOCK_SHA}\nCODECS_C2_OURS={CODECS_C2_OURS_SHA}\n'
+        f'CODECS_VENDOR_STOCK={CODECS_VENDOR_STOCK_SHA}\nCODECS_VENDOR_OURS={CODECS_VENDOR_OURS_SHA}\n'
+    ).encode()
     out['player.tsv'] = player_rows()
-    for v, *rest in NUPLAYER:
-        out[f'nuplayer-{v}.tsv'] = nuplayer_rows(v, *rest)
+    out['nuplayer.tsv'] = nuplayer_rows()
     prop = dict(l.split('=', 1) for l in out['module.prop'].decode().splitlines())
     os.makedirs(DIST, exist_ok=True)
     dst = os.path.join(DIST, f"{prop['id']}-{prop['version']}.zip")

@@ -144,6 +144,9 @@ TPL="$W/tpl"
 mkdir -p "$TPL"
 unzip -qo "$ZIP" -d "$TPL"
 rm -rf "$TPL/system"
+mkdir -p "$TPL/system/vendor/etc"
+unzip -p "$ZIP" system/vendor/etc/media_codecs_c2_audio.xml > "$TPL/system/vendor/etc/media_codecs_c2_audio.xml"
+unzip -p "$ZIP" system/vendor/etc/media_codecs_vendor_audio.xml > "$TPL/system/vendor/etc/media_codecs_vendor_audio.xml"
 MAN1=system_ext/etc/vintf/manifest.xml
 MAN2=vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml
 h() { sha256sum < "$1" | cut -d' ' -f1; }
@@ -151,14 +154,17 @@ no=0
 new() { # 一台刚装好模块的手机
   no=$((no+1))
   export ROOT="$W/r$no"
-  D="$ROOT/data/adb/modules/dolby_pjz110_fix"
-  P="$ROOT/metadata/vold/ksu/dolby_pjz110_fix"
+  D="$ROOT/data/adb/modules/dolby_pkr110_fix"
+  P="$ROOT/metadata/vold/ksu/dolby_pkr110_fix"
   NM="$ROOT/data/adb/modules/nomount"
-  mkdir -p "$D" "$P" "$ROOT/dev" "$ROOT/proc/1" "$ROOT/data/adb/ksu/bin" "$ROOT/odm/etc" "$ROOT/proc/sys/kernel/random" "$ROOT/data/vendor" "$ROOT/data/adb/nomount" "$NM/bin" "$ROOT/system_ext/etc/vintf" "$ROOT/vendor/etc/vintf/manifest"
+  mkdir -p "$D" "$P" "$ROOT/dev" "$ROOT/proc/1" "$ROOT/data/adb/ksu/bin" "$ROOT/odm/etc" "$ROOT/proc/sys/kernel/random" "$ROOT/data/vendor" "$ROOT/data/adb/nomount" "$NM/bin" "$ROOT/system_ext/etc/vintf" "$ROOT/vendor/etc/vintf/manifest" "$ROOT/vendor/etc"
+  cp "$HERE/tests/fixtures/media_codecs_vendor_audio.xml" "$ROOT/vendor/etc/media_codecs_vendor_audio.xml"
+  unzip -p "$HERE/BASE.zip" system/vendor/etc/media_codecs_c2_audio.xml > "$ROOT/vendor/etc/media_codecs_c2_audio.xml"
   cp -R "$TPL/." "$D/"
   for f in "$D"/*.sh "$D"/early/*.sh; do
     sed -i -E "s#/(data|metadata|proc)/#$ROOT/\1/#g; s#=/dev/\.#=$ROOT/dev/.#; s#/system/bin/sh #bash #g; s#/odm/etc/#$ROOT/odm/etc/#g; s#-d /metadata ]#-d $ROOT/metadata ]#; s#/system_ext/lib64/libopl#$ROOT/system_ext/lib64/libopl#g; s#/system/lib64/libmediaplayer#$ROOT/system/lib64/libmediaplayer#g" "$f"
   done
+  sed -i "s|^VENDOR_ETC=/vendor/etc$|VENDOR_ETC=$ROOT/vendor/etc|" "$D/customize.sh"
   : > "$ROOT/proc/1/mountinfo"
   : > "$ROOT/labels"
   echo enabled > "$ROOT/center"
@@ -179,8 +185,8 @@ new() { # 一台刚装好模块的手机
   # 沙盒里的早期目录路径更长，让 preinit_dir 直接返回它
   printf 'preinit_dir() { echo "%s"; }\n' "$P" >> "$D/common.sh"
   touch "$D/skip_mount"
-  printf 'WANT_MODEL=PJZ110\nWANT_SDK=37\nWANT_FINGERPRINT=fp1\n' > "$P/build.conf"
-  printf 'ro.bootmode=reboot\nro.product.model=PJZ110\nro.build.version.sdk=37\nro.build.fingerprint=fp1\n' > "$ROOT/props"
+  printf 'WANT_MODEL=PKR110\nWANT_SDK=37\nWANT_FINGERPRINT=fp1\n' > "$P/build.conf"
+  printf 'ro.bootmode=reboot\nro.product.model=PKR110\nro.build.version.sdk=37\nro.build.fingerprint=fp1\n' > "$ROOT/props"
   echo versionCode=785 > "$NM/module.prop"
   cp "$W/nm" "$NM/bin/nm"
   echo "$NM" > "$ROOT/metamodule"
@@ -216,6 +222,7 @@ ok() {
     pass=$((pass+1)); echo "通过  $1"
   else
     fail=$((fail+1)); echo "失败  $1   [$2]"
+    [ -f "$ROOT/flash.log" ] && { echo '        flash.log:'; sed 's/^/        /' "$ROOT/flash.log"; }
     tail -n 3 "$P"/*.log "$D"/.runtime/*.log 2>/dev/null | sed 's/^/        /'
   fi
 }
@@ -260,7 +267,7 @@ ok '连续 3 次没通过稳定检查：停用' 'stock && [ -e "$P/blocked" ]'
 
 new; sed -i 's/fp1/fp2/' "$ROOT/props"; start_boot; early; pfd
 ok '系统更新：不生效、不计数' 'stock && [ -e "$D/skip_mount" ] && [ ! -e "$P/boot_try" ] && [ ! -e "$P/blocked" ]'
-new; sed -i 's/PJZ110/PHB110/' "$ROOT/props"; start_boot; early
+new; sed -i 's/PKR110/PHB110/' "$ROOT/props"; start_boot; early
 ok '机型不符：不生效' 'stock && ! bound'
 new; sed -i 's/ro.bootmode=.*/ro.bootmode=charger/' "$ROOT/props"; start_boot; early
 ok '关机充电：不生效、不计数' 'stock && [ ! -e "$P/boot_try" ]'
@@ -388,13 +395,8 @@ ok '卸载：你自己装的 App 不动，也不碰音效中心' '[ -e "$ROOT/ap
 PL=system_ext/lib64/liboplusmediaplayerservice.so
 NU=system/lib64/libmediaplayerservice.so
 WITH_NU=
-NUV=17.0.1.202   # 模拟的系统版本：17.0.1.202 或 17.0.2.300
-nuv() { # 这个版本的代码段位置、调用处、补丁放哪、改好的调用指令
-  case $NUV in
-    17.0.1.202) NT=0007b000 NC=d62d8 NA=17e580 NB=aaa00294 ;;
-    17.0.2.300) NT=0007c000 NC=d74b0 NA=17f760 NB=aca00294 ;;
-  esac
-}
+# PKR110 17.0.0.102：代码段文件偏移、调用处、补丁代码位置、改好的调用指令
+NT=0007b000 NC=d6170 NA=7c174 NB=0198fe97
 nhex() { dd if="$ROOT/proc/77/mem" bs=1 skip=$((0x4100000 + 0x$1)) count=${2:-4} 2>/dev/null | od -An -v -tx1 | tr -d ' \n'; }
 nput() { printf "$2" | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x4100000 + 0x$1)) conv=notrunc 2>/dev/null; }
 hex() { dd if="$ROOT/proc/77/mem" bs=1 skip=$((0x4000000 + 0x$1)) count=4 2>/dev/null | od -An -tx1 | tr -d ' \n'; }
@@ -403,13 +405,12 @@ fresh_player() { # 系统播放器刚启动：内存里是原来的指令
   echo lib > "$ROOT/$PL"
   sed -i "s/^PLAYER_STOCK=.*/PLAYER_STOCK=$(h "$ROOT/$PL")/" "$D/stock.conf"
   rm -f "$ROOT/proc/77/mem"; truncate -s $((0x4030000)) "$ROOT/proc/77/mem"
-  printf '\000\003\000\064' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401b454)) conv=notrunc 2>/dev/null
-  printf '\340\004\000\064' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401bdfc)) conv=notrunc 2>/dev/null
+  printf '\000\003\000\064' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401b39c)) conv=notrunc 2>/dev/null
+  printf '\340\004\000\064' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401bd44)) conv=notrunc 2>/dev/null
   { echo "04000000-0400e000 r--p 00000000 fe:14 1 $ROOT/$PL"; echo "0400e000-04021000 r-xp 0000e000 fe:14 1 $ROOT/$PL"; } > "$ROOT/proc/77/maps"
   if [ -n "$WITH_NU" ]; then
-    nuv; mkdir -p "$ROOT/system/lib64"; echo "nu $NUV" > "$ROOT/$NU"
-    # 只把这个版本登记的校验值换成假库的，其他版本照旧
-    sed -i "/^NUPLAYER_STOCK=/s/[0-9a-f]\{64\}:$NT:$NUV/$(h "$ROOT/$NU"):$NT:$NUV/" "$D/stock.conf"
+    mkdir -p "$ROOT/system/lib64"; echo "nu pkr110" > "$ROOT/$NU"
+    sed -i "s/^NUPLAYER_STOCK=.*/NUPLAYER_STOCK=$(h "$ROOT/$NU")/" "$D/stock.conf"
     truncate -s $((0x4300000)) "$ROOT/proc/77/mem"
     nput $NC '\150\007\111\071'
     printf '%08x-%08x r--p 00000000 fe:14 2 %s\n%08x-%08x r-xp %s fe:14 2 %s\n' $((0x4100000)) $((0x4100000 + 0x$NT)) "$ROOT/$NU" \
@@ -420,9 +421,9 @@ fresh_player() { # 系统播放器刚启动：内存里是原来的指令
 play() { echo "$1.0" > "$ROOT/proc/uptime"; bash "$D/player.sh"; }
 pl() { new; start_boot; early; pfd; inject; gate; fresh_player; }
 plog() { grep -q "$1" "$D/.runtime/player.log"; }
-fixed() { [ "$(hex 1b454)" = 18000014 ] && [ "$(hex 1bdfc)" = 27000014 ]; }
-untouched() { [ "$(hex 1b454)" = 00030034 ] && [ "$(hex 1bdfc)" = e0040034 ]; }
-ok 'AC3：两处指令表正确' '[ "$(cut -f1-3 "$TPL/player.tsv" | tr "\t\n" "  ")" = "1b454 00030034 18000014 1bdfc e0040034 27000014 " ]'
+fixed() { [ "$(hex 1b39c)" = 18000014 ] && [ "$(hex 1bd44)" = 27000014 ]; }
+untouched() { [ "$(hex 1b39c)" = 00030034 ] && [ "$(hex 1bd44)" = e0040034 ]; }
+ok 'AC3：两处指令表正确' '[ "$(cut -f1-3 "$TPL/player.tsv" | tr "\t\n" "  ")" = "1b39c 00030034 18000014 1bd44 e0040034 27000014 " ]'
 ok 'AC3：系统播放器启动时会自动运行' 'grep -qx "on property:init.svc.media=running" "$TPL/initrc/dolby.rc" && [ "$(tail -n 1 "$TPL/initrc/dolby.rc")" = "    start mio-dolby-player" ]'
 pl; before=$(h "$ROOT/$PL"); play 20
 ok 'AC3：两处都改好，文件没动' 'fixed && plog "OK 已修改 2 处" && [ "$(h "$ROOT/$PL")" = "$before" ]'
@@ -443,8 +444,8 @@ pl; sed -i 's/^FIX_AC3=.*/FIX_AC3=0/' "$D/config.conf"; play 20
 ok 'AC3：设为不修就不改' 'untouched'
 pl; echo other > "$ROOT/$PL"; play 20
 ok 'AC3：系统播放器版本不同就不改' 'untouched && plog 版本不同'
-pl; printf '\001' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401bdfc)) conv=notrunc 2>/dev/null; play 20
-ok 'AC3：有一处对不上就都不改' '[ "$(hex 1b454)" = 00030034 ] && plog 和预期不同'
+pl; printf '\001' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401bd44)) conv=notrunc 2>/dev/null; play 20
+ok 'AC3：有一处对不上就都不改' '[ "$(hex 1b39c)" = 00030034 ] && plog 和预期不同'
 pl; : > "$ROOT/proc/77/maps"; play 20
 ok 'AC3：库没加载就放弃' 'untouched && plog 没有加载'
 pl; sed -i '/svc_debug_pid.media=/d' "$ROOT/props"; play 20
@@ -465,16 +466,14 @@ WITH_NU=1
 NUCODE=$(od -An -v -tx1 "$HERE/patch/out/nuplayer.bin" | tr -d ' \n')
 nfixed() { [ "$(nhex $NC)" = $NB ] && [ "$(nhex $NA 72)" = "$NUCODE" ]; }
 nclean() { [ "$(nhex $NC)" = 68074939 ]; }
-ntab() { # 系统版本 补丁放哪的前缀 调用处 改好的调用指令
-  t="$TPL/nuplayer-$1.tsv"
-  [ "$(tail -n 1 "$t" | cut -f1-3 | tr "\t" " ")" = "$3 68074939 $4" ] && [ "$(wc -l < "$t")" = 18 ] && ! head -n 17 "$t" | cut -f1 | grep -qv "^$2"
+ntab() { # PKR110：只有一张表，最后一行改调用处，前面是 7c1xx 的补丁代码
+  t="$TPL/nuplayer.tsv"
+  [ "$(tail -n 1 "$t" | cut -f1-3 | tr "\t" " ")" = "d6170 68074939 0198fe97" ] && [ "$(wc -l < "$t")" = 18 ] && ! head -n 17 "$t" | cut -f1 | grep -qv '^7c1'
 }
-ok '空间音频：指令表里最后才改调用的地方（17.0.1.202）' 'ntab 17.0.1.202 17e5 d62d8 aaa00294'
-ok '空间音频：指令表里最后才改调用的地方（17.0.2.300）' 'ntab 17.0.2.300 17f7 d74b0 aca00294'
-ok '空间音频：两版补丁代码相同，只是位置不同' '[ "$(head -n 17 "$TPL/nuplayer-17.0.1.202.tsv" | cut -f2-)" = "$(head -n 17 "$TPL/nuplayer-17.0.2.300.tsv" | cut -f2-)" ]'
-ok '空间音频：两个版本都登记了' '[ "$(sed -n "s/^NUPLAYER_STOCK=\"\(.*\)\"$/\1/p" "$TPL/stock.conf" | tr " " "\n" | cut -d: -f2- | tr "\n" " ")" = "0007b000:17.0.1.202 0007c000:17.0.2.300 " ] && [ ! -e "$TPL/nuplayer.tsv" ]'
+ok '空间音频：指令表里最后才改调用的地方' 'ntab'
+ok '空间音频：PKR110 单版本已登记' 'grep -qE "^NUPLAYER_STOCK=[0-9a-f]{64}$" "$TPL/stock.conf" && [ ! -e "$TPL/nuplayer-17.0.1.202.tsv" ] && [ ! -e "$TPL/nuplayer-17.0.2.300.tsv" ]'
 pl; play 20
-ok '空间音频：两个库都改好' 'fixed && nfixed && plog "空间音频：OK 已修改 18 处" && plog "s OK 已修改 2 处"'
+ok '空间音频：系统播放器和 AC3 都改好' 'fixed && nfixed && plog "空间音频：OK 已修改 18 处" && plog "s OK 已修改 2 处"'
 ok '空间音频：其他位置没动' '[ "$(tr -d "\000" < "$ROOT/proc/77/mem" | wc -c)" = $((4 + 4 + $(tr -d "\000" < "$HERE/patch/out/nuplayer.bin" | wc -c))) ]'
 play 300
 ok '空间音频：重复运行不出错' 'nfixed && [ "$(grep -c "空间音频：OK" "$D/.runtime/player.log")" = 2 ] && [ ! -e "$D/.runtime/player.off" ]'
@@ -486,20 +485,10 @@ pl; sed -i 's/^FIX_AC3=.*/FIX_AC3=0/; s/^FIX_SPAT=.*/FIX_SPAT=0/' "$D/config.con
 ok '空间音频：两个都关就什么都不改' 'untouched && nclean'
 pl; echo other > "$ROOT/$NU"; play 20
 ok '空间音频：播放器版本不同只跳过这一项' 'fixed && nclean && plog "空间音频：SKIP 系统播放器和适配的版本不同"'
-pl; nput 17e590 '\001'; play 20
-ok '空间音频：空白处不空就不改' 'fixed && nclean && [ "$(nhex 17e580)" = 00000000 ] && plog "空间音频：SKIP 内容和预期不同：17e590"'
-pl; nput d62d8 '\001'; play 20
-ok '空间音频：调用处对不上就不改' 'fixed && [ "$(nhex 17e580)" = 00000000 ] && plog "空间音频：SKIP 内容和预期不同：d62d8"'
-# 系统更新到 17.0.2.300：库挪了位置，用那一版的指令表
-NUV=17.0.2.300
-pl; play 20
-ok '17.0.2.300：两个库都改好' 'fixed && nfixed && plog "空间音频：OK 已修改 18 处"'
-ok '17.0.2.300：旧版的位置一个字节都没动' '[ "$(nhex d62d8)" = 00000000 ] && [ "$(nhex 17e580 72 | tr -d 0)" = "" ] && [ "$(tr -d "\000" < "$ROOT/proc/77/mem" | wc -c)" = $((4 + 4 + $(tr -d "\000" < "$HERE/patch/out/nuplayer.bin" | wc -c))) ]'
-pl; nput 17f770 '\001'; play 20
-ok '17.0.2.300：空白处不空就不改' 'fixed && nclean && [ "$(nhex 17f760)" = 00000000 ] && plog "空间音频：SKIP 内容和预期不同：17f770"'
-pl; echo other > "$ROOT/$NU"; play 20
-ok '17.0.2.300：库再变就只跳过这一项' 'fixed && nclean && plog "空间音频：SKIP 系统播放器和适配的版本不同"'
-NUV=17.0.1.202; nuv
+pl; nput 7c190 '\001'; play 20
+ok '空间音频：代码区被改就不改' 'fixed && nclean && [ "$(nhex 7c174)" = 00000000 ] && plog "空间音频：SKIP 内容和预期不同：7c190"'
+pl; nput d6170 '\001'; play 20
+ok '空间音频：调用处对不上就不改' 'fixed && [ "$(nhex 7c174)" = 00000000 ] && plog "空间音频：SKIP 内容和预期不同：d6170"'
 pl; echo other > "$ROOT/$PL"; play 20
 ok '空间音频：AC3 那项跳过不影响这项' 'untouched && nfixed'
 pl; for t in 20 30 40 50; do fresh_player; play $t; done
@@ -587,7 +576,7 @@ tomb() { # 编号 程序 pid 时间
   } > "$ROOT/data/tombstones/tombstone_$1"
 }
 state() { sed -i "/^init\.svc\.$1=/d" "$ROOT/props"; echo "init.svc.$1=$2" >> "$ROOT/props"; }
-cr() { new; start_boot; early; pfd; inject; gate; L="$ROOT/data/adb/dolby_pjz110_fix/logs"; mkdir -p "$ROOT/data/tombstones"; }
+cr() { new; start_boot; early; pfd; inject; gate; L="$ROOT/data/adb/dolby_pkr110_fix/logs"; mkdir -p "$ROOT/data/tombstones"; }
 crash() { bash "$D/crash.sh"; }
 dirs() { ls -1 "$L/crash" 2>/dev/null | grep -c '^[0-9]'; }
 lines() { if [ -e "$L/errors.log" ]; then wc -l < "$L/errors.log"; else echo 0; fi; }
@@ -619,7 +608,7 @@ cr; tomb 16 $DC 100 '2026-12-03 00:34:28.9+0100'; tomb 17 $DC 101 '2026-12-03 00
 ok '存档：能补存之前漏掉的' '[ "$(lines)" = 2 ] && [ ! -e "$(ls -d "$L"/crash/2*)/audio.txt" ]'
 cr; sed -i 's/^SAVE_LOG=.*/SAVE_LOG=0/' "$D/config.conf"; state media restarting; tomb 16 $DC 1 '2026-12-03 00:34:28.9+0100'; crash; echo init.svc_debug_pid.mio-dolby-codec=88 >> "$ROOT/props"; bash "$D/codeclog.sh"
 ok '存档：设为不存就什么都不写' '[ ! -e "$L" ]'
-new; start_boot; L="$ROOT/data/adb/dolby_pjz110_fix/logs"; state media restarting; crash
+new; start_boot; L="$ROOT/data/adb/dolby_pkr110_fix/logs"; state media restarting; crash
 ok '存档：模块没生效时不记别人的错' '[ ! -e "$L" ]'
 cr; i=0; while [ $i -lt 25 ]; do i=$((i+1)); tomb 05 $DC $i "2026-12-03 01:00:$i.1+0100"; crash; done
 ok '存档：反复崩溃会停，文件夹有上限' '[ "$(lines)" = 21 ] && grep -q 出错太多 "$L/errors.log" && [ "$(dirs)" = 15 ]'
@@ -633,20 +622,20 @@ cr; good_service; bash "$D/service.sh"
 ok '存档：稳定检查时补存，并确认记录在跑' 'grep -qx "ctl.start mio-dolby-crash" "$ROOT/setprops" && grep -qx "ctl.start mio-dolby-log" "$ROOT/setprops" && [ "$(lines)" = 0 ]'
 cr; good_service; sed -i 's/^init.svc.mio-dolby-codec=.*/init.svc.mio-dolby-codec=stopped/' "$ROOT/props"; bash "$D/service.sh"
 ok '存档：稳定检查没过也记' 'grep -q "开机检查没通过：杜比解码服务没有运行" "$L/errors.log" && grep -qx "ctl.start mio-dolby-crash" "$ROOT/setprops"'
-new; start_boot; L="$ROOT/data/adb/dolby_pjz110_fix/logs"; echo sys.boot_completed=1 >> "$ROOT/props"; echo 测试 > "$P/skip"; bash "$D/service.sh"
+new; start_boot; L="$ROOT/data/adb/dolby_pkr110_fix/logs"; echo sys.boot_completed=1 >> "$ROOT/props"; echo 测试 > "$P/skip"; bash "$D/service.sh"
 ok '存档：没生效的原因也记' 'grep -q "本次开机没有生效：测试" "$L/errors.log"'
-pl; L="$ROOT/data/adb/dolby_pjz110_fix/logs"; printf '\001' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401bdfc)) conv=notrunc 2>/dev/null; play 20
+pl; L="$ROOT/data/adb/dolby_pkr110_fix/logs"; printf '\001' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401bd44)) conv=notrunc 2>/dev/null; play 20
 ok '存档：AC3 没改成也记' 'grep -q "系统播放器 AC3：SKIP 内容和预期不同" "$L/errors.log"'
-WITH_NU=1; pl; WITH_NU=; L="$ROOT/data/adb/dolby_pjz110_fix/logs"; play 20
+WITH_NU=1; pl; WITH_NU=; L="$ROOT/data/adb/dolby_pkr110_fix/logs"; play 20
 ok '存档：AC3 正常时不记' '[ ! -e "$L" ]'
 cr; mkdir -p "$L"; seq 1 400 > "$L/errors.log"; state media restarting; crash
 ok '存档：总表有上限' '[ "$(lines)" = 300 ] && tail -n 1 "$L/errors.log" | grep -q 重启'
-svc; L="$ROOT/data/adb/dolby_pjz110_fix/logs"; mkdir -p "$L"; echo x > "$L/errors.log"; bash "$D/uninstall.sh"; settle
-ok '存档：卸载时删除，不碰别的' '[ ! -e "$ROOT/data/adb/dolby_pjz110_fix" ] && [ -e "$ROOT/data/adb/ksu/bin/busybox" ]'
+svc; L="$ROOT/data/adb/dolby_pkr110_fix/logs"; mkdir -p "$L"; echo x > "$L/errors.log"; bash "$D/uninstall.sh"; settle
+ok '存档：卸载时删除，不碰别的' '[ ! -e "$ROOT/data/adb/dolby_pkr110_fix" ] && [ -e "$ROOT/data/adb/ksu/bin/busybox" ]'
 
 # 两个库的补丁
 in_zip() { unzip -p "$ZIP" "$1" 2>/dev/null | sha256sum | cut -d' ' -f1; }
-SRC="$HERE/一加13官方c17103杜比全景+解码器_KSU_1.zip"
+SRC="$HERE/BASE.zip"
 AIDL=system/vendor/lib64/soundfx/libswdapaidl.so
 HAL=system/system_ext/lib64/libdmshal_dolby.so
 AC4=system/system_ext/lib64/libcodec2_soft_ac4dec_dolby.so
@@ -658,12 +647,13 @@ ok '不建新目录：杜比 App 直接放进 /system_ext/priv-app' 'unzip -p "$
 ok '音频信息：小程序、App 和生成时的一致' '( while read -r s f; do case "$f" in *.apk) f=$APK ;; esac; [ "$(in_zip "$f")" = "$s" ] || exit 1; done < "$HERE/app/out/sha256.txt" ) && unzip -Z "$ZIP" audioinfo | grep -q "^-rwxr-xr-x"'
 ok '不建新目录：两个服务从 /system_ext/lib64 找库' '( for f in dolbycodecservice vendor.dolby.dms.service; do unzip -p "$ZIP" system/system_ext/bin/hw/$f | grep -qa "\$ORIGIN/../../lib64/dolbyaidl" && exit 1; unzip -p "$ZIP" system/system_ext/bin/hw/$f | grep -qa "\$ORIGIN/../../lib64" || exit 1; done )'
 ok '不建新目录：杜比配置改读 /odm/etc/dolby' '( for f in system/system_ext/lib64/libdlbdsservice_dolby.so system/vendor/lib64/libdlbdsservice.so; do unzip -p "$ZIP" $f | grep -qa "/vendor/etc/dolby" && exit 1; unzip -p "$ZIP" $f | grep -qa "/odm/etc////dolby/dax-default.xml" || exit 1; done )'
-ok '不加新文件名：/vendor/etc 只替换原厂就有的解码清单' '[ "$(unzip -p "$ZIP" files.tsv | cut -f2 | grep -E "^/vendor/etc/[^/]+$")" = /vendor/etc/media_codecs_vendor_audio.xml ] && ! unzip -l "$ZIP" | grep -q media_codecs_c2_audio'
-MC=system/vendor/etc/media_codecs_vendor_audio.xml
-ok '解码清单：去掉杜比那两段就是原厂文件' '[ "$(unzip -p "$ZIP" $MC | sed "/<MediaCodec name=\"c2.dolby/,/<.MediaCodec>/d" | sha256sum | cut -d" " -f1)" = 7243761f12b860cd9edc37295f3f3452d159e11249baab8525e59f65f5e392dc ]'
-ok '解码清单：杜比那两段和原模块一样' '[ "$(unzip -p "$ZIP" $MC | sed -n "/<MediaCodec name=\"c2.dolby/,/<.MediaCodec>/p" | sha256sum)" = "$(unzip -p "$SRC" system/vendor/etc/media_codecs_c2_audio.xml | sed -n "/<MediaCodec name=\"c2.dolby/,/<.MediaCodec>/p" | sha256sum)" ]'
 ok '补丁：AC4 解码器是补好的' '[ "$(in_zip $AC4)" = 2b22e8c322b8c7994571e97ab1b842e4e8555d47ab79bc6b77742ebd6ddee072 ]'
 ok '补丁：解码器那个库是补好的' '[ "$(in_zip $HAL)" = 53b86a55f9a43dd7fdf0cdf4441db5746d7e7102a2bba1e1b97f74fe8b320e04 ]'
+CC2=system/vendor/etc/media_codecs_c2_audio.xml
+CV=system/vendor/etc/media_codecs_vendor_audio.xml
+ok 'codec：不新增 /vendor/etc 清单文件名' '[ "$(unzip -Z1 "$ZIP" | grep -E "^system/vendor/etc/media_codecs.*\.xml$" | sort | tr "\n" " ")" = "system/vendor/etc/media_codecs_c2_audio.xml system/vendor/etc/media_codecs_vendor_audio.xml " ]'
+ok 'codec：Dolby entries 只在 vendor_audio，QTI 和 encoder 留在 c2' 'unzip -p "$ZIP" "$CC2" | grep -q "c2.qti" && unzip -p "$ZIP" "$CC2" | grep -q "<Encoders>" && ! unzip -p "$ZIP" "$CC2" | grep -q "c2.dolby" && [ "$(unzip -p "$ZIP" "$CV" | grep -c "name=\"c2.dolby.")" = 2 ]'
+ok 'codec：两条 Dolby decoder XML blocks 未被截断或重复' 'unzip -p "$ZIP" "$CV" | grep -q "name=\"c2.dolby.eac3.decoder\"" && unzip -p "$ZIP" "$CV" | grep -q "name=\"c2.dolby.ac4.decoder\"" && [ "$(unzip -p "$ZIP" "$CV" | grep -c "name=\"c2.dolby.eac3.decoder\"")" = 1 ] && [ "$(unzip -p "$ZIP" "$CV" | grep -c "name=\"c2.dolby.ac4.decoder\"")" = 1 ]'
 # AC4 解码器改过的地方（从 0 数的 4 字节，每处都得改到）：代码段大小 2 处（0x140、0x148）、
 # 两条调用（崩溃修复，0x2cf3cc、0x2cf4f0）、多声道/7.1.4 9 处、客户端只留 2 声道地方的 7 处；另外只有代码段末尾的补丁代码（0x2e25c0 起 6712 字节）
 ac4_diff_ok() {
@@ -688,7 +678,7 @@ while IFS=$'	' read -r s _ _; do # 除了补过的库、精简过的解码清单
 done < <(unzip -p "$ZIP" files.tsv)
 ok '补丁：其他文件和原模块完全一样' '[ "$(echo $diff | tr " " "
 " | sort | tr "
-" " ")" = "LunarisDolby.apk audio_effects_config.xml dolbycodecservice libcodec2_soft_ac4dec_dolby.so libdlbdsservice.so libdlbdsservice_dolby.so libdmshal_dolby.so libspatializerparamstorage.so libswdapaidl.so libswgdp.so libswgdpaidl.so media_codecs_vendor_audio.xml vendor.dolby.dms.service " ] && [ "$same" = 43 ]'
+" " ")" = "LunarisDolby.apk audio_effects_config.xml dolbycodecservice libcodec2_soft_ac4dec_dolby.so libdlbdsservice.so libdlbdsservice_dolby.so libdmshal_dolby.so libspatializerparamstorage.so libswdapaidl.so libswgdp.so libswgdpaidl.so media_codecs_c2_audio.xml media_codecs_vendor_audio.xml vendor.dolby.dms.service " ] && [ "$same" = 43 ]'
 ok '补丁：文件大小没变，登记表对得上' '[ "$(unzip -p "$ZIP" files.tsv | awk -F"	" -v a=$AIDL -v b=$HAL -v c=$AC4 "\$1==a||\$1==b||\$1==c{print \$3}" | sort | tr "
 " " ")" = "337721 348113 3664001 " ]'
 if command -v gcc >/dev/null; then
@@ -705,7 +695,7 @@ fi
 
 # 刷入
 flash() { # 已有 $D 时相当于更新
-  N="$ROOT/data/adb/modules_update/dolby_pjz110_fix"
+  N="$ROOT/data/adb/modules_update/dolby_pkr110_fix"
   mkdir -p "$ROOT/data/adb/modules_update"; cp -R "$ROOT/pkg" "$N"
   printf '#!/bin/bash\nexit 0\n' > "$ROOT/data/adb/ksud"; /usr/bin/chmod +x "$ROOT/data/adb/ksud"
   ( MODPATH="$N" KSU=true; export MODPATH KSU
@@ -738,8 +728,17 @@ ok '音效配置不认识（例如别的模块改过）：拒绝刷入' 'grep -q
 cp "$ROOT/fx.keep" "$FX"
 rm -rf "$N"; echo changed > "$ROOT/$MAN1"; flash
 ok '系统清单不同：拒绝刷入' 'grep -q "ABORT 系统清单与适配版本不同" "$ROOT/flash.log"'
-rm -rf "$N"; mkdir -p "$ROOT/data/adb/modules/dolby_pjz110_nm"; flash; rm -rf "$ROOT/data/adb/modules/dolby_pjz110_nm"
-ok '还装着测试版：拒绝刷入' 'grep -q "ABORT 请先卸载之前的测试版" "$ROOT/flash.log"'
+echo stock1 > "$ROOT/$MAN1"; echo stock2 > "$ROOT/$MAN2"
+cp "$D/$CC2" "$ROOT/vendor/etc/media_codecs_c2_audio.xml"; cp "$D/$CV" "$ROOT/vendor/etc/media_codecs_vendor_audio.xml"
+rm -rf "$N"; flash
+ok 'codec：更新时识别本模块已转换版本' '! grep -q ABORT "$ROOT/flash.log"'
+echo changed > "$ROOT/vendor/etc/media_codecs_c2_audio.xml"
+rm -rf "$N"; flash
+ok 'codec：未知 C2 清单拒绝覆盖，避免丢 QTI' 'grep -q "ABORT 系统 C2 音频解码清单与适配版本不同" "$ROOT/flash.log"'
+unzip -p "$HERE/BASE.zip" system/vendor/etc/media_codecs_c2_audio.xml > "$ROOT/vendor/etc/media_codecs_c2_audio.xml"
+echo changed > "$ROOT/vendor/etc/media_codecs_vendor_audio.xml"
+rm -rf "$N"; flash
+ok 'codec：未知 Vendor 清单拒绝覆盖' 'grep -q "ABORT 系统 Vendor 音频解码清单与适配版本不同" "$ROOT/flash.log"'
 echo
 echo "合计：通过 $pass，失败 $fail，用时 $SECONDS 秒"
 [ "$fail" = 0 ]

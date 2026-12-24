@@ -110,11 +110,9 @@ jobs:
             ATAG="${ASSETS_TAG:-base-v1}"
             echo "Fetching base assets from private repo ${REPO} (${ATAG})..."
             GH_TOKEN="$ASSETS_TOKEN" gh release download "$ATAG" -R "$REPO" -D /tmp/base_assets
-            cp /tmp/base_assets/orig_dolby_ksu.zip "一加13官方c17103杜比全景+解码器_KSU_1.zip"
+            cp /tmp/base_assets/orig_dolby_ksu.zip BASE.zip
             cp /tmp/base_assets/liboplusmediaplayerservice.so stock/liboplusmediaplayerservice.so
             cp /tmp/base_assets/libmediaplayerservice.so stock/libmediaplayerservice.so
-            # 其他系统版本的同一个库（见 build.py 的 NUPLAYER），文件名带系统版本
-            cp /tmp/base_assets/libmediaplayerservice-*.so stock/
             # 游戏杜比（ATMOS_GAME=3）要的三个原厂文件，见 build.py 的 GAMEDAP_IN
             mkdir -p stock/gamedap
             for f in libswgamedap.so libspatializerparamstorage.so libgameextimpl.so; do
@@ -129,7 +127,7 @@ jobs:
                 curl -fsSL -o "$2" "$1"
               fi
             }
-            dl "$ORIG_ZIP_URL" "一加13官方c17103杜比全景+解码器_KSU_1.zip"
+            dl "$ORIG_ZIP_URL" BASE.zip
             dl "$STOCK_PLAYER_URL" "stock/liboplusmediaplayerservice.so"
             dl "$STOCK_NUPLAYER_URL" "stock/libmediaplayerservice.so"
             HAVE_INPUTS=true
@@ -173,20 +171,11 @@ jobs:
           cp "$ZIP" release_assets/
           echo "full_zip=true" >> "$GITHUB_OUTPUT"
 
-      - name: KernelSU online update (update.json + changelog.md)
-        run: |
-          # module.prop 的 updateJson 指向 releases/latest/download/update.json；
-          # 只有打出完整模块包时才生成 update.json（见 tools/update_json.py）
-          python3 tools/update_json.py "$GITHUB_REPOSITORY" "${{ steps.meta.outputs.tag }}" release_assets
-          if [ "${{ steps.fullbuild.outputs.full_zip }}" = "true" ]; then
-            test -f release_assets/update.json
-          fi
-
       - name: Package patch artifacts & checksums
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
           mkdir -p release_assets
-          tar -czf "release_assets/dolby-pjz110-fix-patches-${TAG}.tar.gz" \
+          tar -czf "release_assets/dolby-pkr110-fix-patches-${TAG}.tar.gz" \
             patch/out/hook.bin \
             patch/out/hook_dms.bin \
             patch/out/hook_ac4.bin \
@@ -198,8 +187,18 @@ jobs:
           (cd release_assets && sha256sum * > SHA256SUMS.txt)
           cat release_assets/SHA256SUMS.txt
 
+      - name: KernelSU online update (update.json + changelog.md)
+        run: |
+          # module.prop 的 updateJson 指向 releases/latest/download/update.json；
+          # 只有打出完整模块包时才生成 update.json（见 tools/update_json.py）
+          python3 tools/update_json.py "$GITHUB_REPOSITORY" "${{ steps.meta.outputs.tag }}" release_assets
+          if [ "${{ steps.fullbuild.outputs.full_zip }}" = "true" ]; then
+            test -f release_assets/update.json
+          fi
+
       - name: Release notes (changelog.md + checksums)
         run: |
+          VER="${{ steps.meta.outputs.version }}"
           {
             cat release_assets/changelog.md
             echo ""

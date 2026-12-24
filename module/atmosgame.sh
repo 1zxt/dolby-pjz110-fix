@@ -26,16 +26,13 @@ M=${0%/*}
 . "$M/common.sh"
 NM="$NM_DIR/bin/nm"
 L=/system/lib64/libwilhelm.so
-STOCK_SHA=c08c48db4a1dff28c0c254fe6343d62593b59f640449eefb219bb8380db2e270   # PJZ110 原厂（17.0.1.202 与 17.0.2.300 相同）
+STOCK_SHA=c08c48db4a1dff28c0c254fe6343d62593b59f640449eefb219bb8380db2e270   # PKR110 17.0.0.102 原厂（与 PJZ110 同一版）
 OUT_SHA1=cfe814813c1f979687bef715d812fb0517d1f02a615319a279151783b83b8d65    # 两处都改
 OUT_SHA2=db7ed8df42f65ac0b9b74a13f2b9dd31d46ffb23ea38fd49317eb56747660f50    # 只改第 1 处
 OUT_SHA3=8790b23ed790c4501a6fcd50af7bbba77cdb437735353f0118faae4c1846b1a7    # 官方路线
 AF=/system/lib64/libaudioflinger.so
-# AudioFlinger 每个系统版本一对：原厂、改完。三处偏移这几版相同（17.0.2.300 只是日志行号变了，补丁点前后指令一致）
-AF_STOCK_1=7047c0b614c36bca02ae74d356bd3d7aba69245508575ec6c3b1c2aa7174736f    # PJZ110 17.0.1.202 原厂
-AF_OUT_1=92bd59827012cc78da7907c1cdd6ee61629b35573b083e75ea3472e958ce0b9b      # 改完
-AF_STOCK_2=cd312c7c505b87d0c5e3dabef8e828bded61100a5210bdf7fa72461e125db480    # PJZ110 17.0.2.300 原厂
-AF_OUT_2=1809804c3b7538e43aae54b5745885731dd3bf299c0b30c270a815c272f4bb87      # 改完
+AF_STOCK=9db382da06aa560949f477847e1e1c6ffbe655a2ae96c7604dd3b5b31e8078fc    # PKR110 17.0.0.102 原厂 /system/lib64/libaudioflinger.so
+AF_OUT=d72a34680062403cedfb415fa2b0fc1ac255b20c1446266c36e213cb9bc4f404
 GX=/system_ext/lib64/libgameextimpl.so
 GX_SHA=31a368f979d6b36df3241ada2acb27f74bf3a8926910250a948eb34db175754c       # 一加 11（PHB110）原厂
 LABEL=u:object_r:system_lib_file:s0
@@ -50,7 +47,7 @@ if [ "$1" = status ]; then
     case "$(sha "$L")" in
         "$OUT_SHA1") now=1 ;;
         "$OUT_SHA2") now=2 ;;
-        "$OUT_SHA3") case "$(sha "$AF")" in "$AF_OUT_1"|"$AF_OUT_2") [ "$(sha "$GX")" = "$GX_SHA" ] && now=3 || now=0 ;; *) now=0 ;; esac ;;
+        "$OUT_SHA3") [ "$(sha "$AF")" = "$AF_OUT" ] && [ "$(sha "$GX")" = "$GX_SHA" ] && now=3 || now=0 ;;
         *) now=0 ;;
     esac
     echo "atmosgame $v $now"
@@ -93,17 +90,10 @@ case $v in
 esac || fail "$(why $? '系统 OpenSL ES 库')"
 if [ "$v" = 3 ]; then
     AOUT="$M/atmosgame/libaudioflinger.so"
-    # 按手机上的原厂文件选版本（上面撤掉了旧规则，读到的就是原厂；撤不掉时读到的是改完的，也认）
-    case "$(sha "$AF")" in
-        "$AF_STOCK_1"|"$AF_OUT_1") n=1 ;;
-        "$AF_STOCK_2"|"$AF_OUT_2") n=2 ;;
-        *) fail "$(why 2 '系统 AudioFlinger 库')" ;;
-    esac
-    eval "af_stock=\$AF_STOCK_$n af_out=\$AF_OUT_$n"
-    make "$AF" "$af_stock" "$AOUT" "$af_out" "1352804:$NOP" "1364172:$NOP" "1383612:$NOP" || fail "$(why $? '系统 AudioFlinger 库')"
+    make "$AF" "$AF_STOCK" "$AOUT" "$AF_OUT" "1344676:$NOP" "1356044:$NOP" "1375484:$NOP" || fail "$(why $? '系统 AudioFlinger 库')"
     [ "$(sha "$M/atmosgame/libgameextimpl.so")" = "$GX_SHA" ] || fail '模块里的 libgameextimpl.so 不对'
     [ ! -e "$GX" ] || fail '系统已有 libgameextimpl.so，不覆盖'
-    mount_rule "$AF" "$AOUT" "$af_out" || fail 'AudioFlinger 规则没挂上'
+    mount_rule "$AF" "$AOUT" "$AF_OUT" || fail 'AudioFlinger 规则没挂上'
     mount_rule "$GX" "$M/atmosgame/libgameextimpl.so" "$GX_SHA" || { del "$AF"; fail 'libgameextimpl 规则没挂上'; }
 fi
 mount_rule "$L" "$OUT" "$want" || { del "$AF" "$GX"; fail 'OpenSL ES 规则没挂上'; }

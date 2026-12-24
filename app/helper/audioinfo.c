@@ -39,7 +39,7 @@
 #endif
 
 #ifndef SOCKET_NAME
-#define SOCKET_NAME "dolby_pjz110_audioinfo"
+#define SOCKET_NAME "dolby_pkr110_audioinfo"
 #endif
 #ifndef MUSIC
 #define MUSIC "/storage/"
@@ -60,19 +60,19 @@
 #define LOGCAT "/system/bin/logcat"
 #endif
 #ifndef LOGS_DIR
-#define LOGS_DIR "/data/adb/dolby_pjz110_fix/logs"
+#define LOGS_DIR "/data/adb/dolby_pkr110_fix/logs"
 #endif
 #ifndef SETPROP
 #define SETPROP "/system/bin/setprop"
 #endif
 #ifndef HRIR_SH
-#define HRIR_SH "/data/adb/modules/dolby_pjz110_fix/hrir.sh"
+#define HRIR_SH "/data/adb/modules/dolby_pkr110_fix/hrir.sh"
 #endif
 #ifndef SH
 #define SH "/system/bin/sh"
 #endif
 #ifndef MODULE_CONF
-#define MODULE_CONF "/data/adb/modules/dolby_pjz110_fix/config.conf"
+#define MODULE_CONF "/data/adb/modules/dolby_pkr110_fix/config.conf"
 #endif
 #define MAX_OUT (2 << 20)
 

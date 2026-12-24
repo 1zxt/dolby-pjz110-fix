@@ -330,7 +330,7 @@ miss = [hex(a) for a in sorted(set(CODE) - covered)]
 
 # ---------- 系统播放器那段 ----------
 NB = open(os.path.join(HERE, 'out', 'nuplayer.bin'), 'rb').read()
-NS, GETINT = 0x17e580, 0x17c650
+NS, GETINT = 0x7c174, 0x17c4a8
 NCODE = load(NB[:NB.index(NAME)], NS)
 nseen = set()
 for val in (-1, 0, 1, 2, 3, 4, 0x7fffffff):

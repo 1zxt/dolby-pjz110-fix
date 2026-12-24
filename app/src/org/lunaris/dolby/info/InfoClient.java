@@ -12,7 +12,7 @@ import java.util.List;
 
 /** 向模块的后台小程序（audioinfo）要系统音频状态。每次一问一答。 */
 public final class InfoClient {
-    private static final String NAME = "dolby_pjz110_audioinfo";
+    private static final String NAME = "dolby_pkr110_audioinfo";
     private static final int MAX = 2 << 20;
 
     private InfoClient() {}

@@ -321,7 +321,7 @@ public class AudioInfoTest {
         byte[] hugeMoov = cat(box("ftyp", new byte[8]), new byte[]{0x00, (byte) 0x90, 0x00, 0x10, 'm', 'o', 'o', 'v'});
         eq("dac4：超大 moov 不看", Ac4Dsi.find(inOf(hugeMoov), 10L * 1024 * 1024, "ac-4", "dac4"), null);
         // dec3：E-AC3 的 JOC 扩展
-        byte[] dec3j = hex("1800200f000110");                  // PJZ110 真机 ec-3 条目里的 dec3（1 条独立子流，扩展标记 1，复杂度 16）
+        byte[] dec3j = hex("1800200f000110");                  // ec-3 条目中的 dec3 样例（1 条独立子流，扩展标记 1，复杂度 16）
         eq("dec3：JOC", Ac4Dsi.dec3Joc(dec3j), true);
         eq("dec3：零标记不是 JOC", Ac4Dsi.dec3Joc(hex("0000" + "601800" + "0009")), false);
         eq("dec3：截断不是 JOC", Ac4Dsi.dec3Joc(hex("0000" + "601800" + "01")), false);
@@ -646,7 +646,7 @@ public class AudioInfoTest {
                 boolean spk = dv.equals("手机扬声器");
                 if (spk && bb != null) continue;
                 p = one(real("AudioOut_D", tt, "X", spk ? "96000" : "192000", "0x6", spk ? "0x2" : "0x80", ox && tt != 1 && tt != 8 ? new String[]{"DAP y", "OplusAudioX y"} : new String[0], realTrack(fmt, mask, spk ? 88200 : 48000, "-16", "-6.2", "-6.2", "-9.5", "false")));
-                p.hardRate = AudioNames.hardwareRate("PJZ110", p.devices);
+                p.hardRate = AudioNames.hardwareRate("PKR110", p.devices);
                 t = AudioText.of(p, cd, q, dv, bb, sp, true, "Salt Player", "音乐");
                 int n = 0;
                 for (String l : t.lines.subList(0, t.lines.size() - 1)) { int m = (int) Math.ceil(width(l) / 18.0); n += m; if (m > 1) longs.merge(l.replaceAll("（.*", "").replaceAll("[0-9]+", "#"), 1, Integer::sum); }
@@ -701,7 +701,7 @@ public class AudioInfoTest {
         String[] both = {"OplusAudioX y", "DAP y"};
         // Tidal 24/96：解成 16 位送出，走混音
         AudioDump.Playing p = one(real("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x2", both, realTrack("00000001", "00000003", 96000, "-32", "-6.2", "-6.2", "-26", "false")));
-        p.hardRate = AudioNames.hardwareRate("PJZ110", p.devices);
+        p.hardRate = AudioNames.hardwareRate("PKR110", p.devices);
         eq("音量列", p.volumes + "/" + p.left + "/" + p.right + "/" + p.system + "/" + p.systemMuted, "true/-6.2/-6.2/-26.0/false");
         eq("两种音效都开着", p.dap + "/" + p.oplus, "true/true");
         AudioText t = AudioText.of(p, "c2.android.flac.decoder", null, "手机扬声器", null, "0", true, "TIDAL", "音乐");
@@ -720,7 +720,7 @@ public class AudioInfoTest {
         eq("浮点：处理没有场景名", t.lines.get(7), "处理：混音 · 杜比开 · OPLUS 音效");
         // 椒盐直通 96k：没有音效链，扬声器硬件仍是 48k
         p = one(real("AudioOut_7D", 1, "DIRECT", "96000", "0x5", "0x2", new String[0], realTrack("00000005", "00000003", 96000, "-23", "0", "0", "-23", "false")));
-        p.hardRate = AudioNames.hardwareRate("PJZ110", p.devices);
+        p.hardRate = AudioNames.hardwareRate("PKR110", p.devices);
         t = AudioText.of(p, null, null, "手机扬声器", null, "0", true, "椒盐音乐", "音乐");
         eq("直通：采样率写出扬声器硬件", t.lines.get(5), "采样率：96kHz → 扬声器硬件 48kHz");
         eq("直通：播放器没调音量", t.lines.get(6), "音量：播放器 0 dB · 系统 −23 dB");
@@ -728,7 +728,7 @@ public class AudioInfoTest {
         eq("直通：处理一行放得下", width(t.lines.get(7)) <= 18.0, true);
         // 别的机型、别的输出设备：不知道硬件采样率，不写
         eq("别的机型不断言", AudioNames.hardwareRate("PKX110", 2), 0);
-        eq("蓝牙不断言", AudioNames.hardwareRate("PJZ110", 0x80), 0);
+        eq("蓝牙不断言", AudioNames.hardwareRate("PKR110", 0x80), 0);
         p.hardRate = 0;
         eq("不知道硬件时只写到输出", AudioText.of(p, null, null, "USB 设备", null, "0", true, null, null).lines.get(5), "采样率：96kHz");
         // 音效在链上但没启用、或被暂停：不算开着
